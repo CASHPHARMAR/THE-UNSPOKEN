@@ -176,7 +176,7 @@ export class UnspokenSceneManager {
     this.controls.enablePan = false;
     this.controls.enableZoom = false;
     this.controls.minDistance = 1.6;
-    this.controls.maxDistance = 18;
+    this.controls.maxDistance = 26;
     this.controls.minPolarAngle = 0.25;
     this.controls.maxPolarAngle = Math.PI * 0.485;
     this.controls.target.set(0, 1.25, 0);
@@ -208,8 +208,8 @@ export class UnspokenSceneManager {
     this.heroGlow.position.set(1.2, 3.2, 2.2);
     this.scene.add(this.heroGlow);
 
-    this.galleryGlow = new THREE.PointLight(0xdca09a, 4.5, 16, 1.4);
-    this.galleryGlow.position.set(0, 3.6, -5.6);
+    this.galleryGlow = new THREE.PointLight(0xdca09a, 5.2, 26, 1.35);
+    this.galleryGlow.position.set(0, 4.2, -6.4);
     this.scene.add(this.galleryGlow);
 
     this.deskGlow = new THREE.PointLight(0xebc6ba, 3.5, 10, 1.5);
@@ -267,31 +267,51 @@ export class UnspokenSceneManager {
     }
     this.folios = [];
 
-    const visiblePoems = poems.slice(0, 12);
-    const count = Math.max(1, visiblePoems.length);
+    if (poems.length === 0) return;
 
-    visiblePoems.forEach((poem, idx) => {
-      const t = count === 1 ? 0.5 : idx / (count - 1);
-      const angle = THREE.MathUtils.lerp(-1.05, 1.05, t);
-      const radius = 6.3 + Math.cos(angle * 0.8) * 0.9;
-      const pos = new THREE.Vector3(
-        Math.sin(angle) * radius * 0.86,
-        0,
-        -1.2 - Math.cos(angle) * radius * 0.86
-      );
-      const yaw = -angle * 0.62;
+    // Distribute all poems across staggered concentric gallery arcs so pedestals never overlap even with dozens of poems
+    const arcs: PoemItem[][] = [];
+    let cursor = 0;
+    let ringIdx = 0;
+    while (cursor < poems.length) {
+      const cap = 9 + ringIdx * 2;
+      arcs.push(poems.slice(cursor, cursor + cap));
+      cursor += cap;
+      ringIdx++;
+    }
 
-      const folio = createPoemFolio(
-        poem,
-        idx,
-        pos,
-        yaw,
-        this.maxAniso,
-        this.mats
-      );
-      folio.setWhisperCount(this.whisperCounts[poem.id] ?? 1);
-      this.folios.push(folio);
-      this.scene.add(folio.group);
+    let globalIdx = 0;
+    arcs.forEach((ringPoems, tier) => {
+      const count = ringPoems.length;
+      const baseRadius = 6.0 + tier * 2.55;
+      const maxSpread = Math.min(1.24, 1.02 + tier * 0.08);
+      const yLift = tier * 0.14;
+
+      ringPoems.forEach((poem, idxInRing) => {
+        const t = count === 1 ? 0.5 : idxInRing / (count - 1);
+        const stagger = tier % 2 === 1 ? 0.04 : 0;
+        const angle = THREE.MathUtils.lerp(-maxSpread, maxSpread, t) + stagger;
+        const radius = baseRadius + Math.cos(angle * 0.75) * 0.75;
+        const pos = new THREE.Vector3(
+          Math.sin(angle) * radius * 0.88,
+          yLift,
+          -1.2 - Math.cos(angle) * radius * 0.88
+        );
+        const yaw = -angle * 0.62;
+
+        const folio = createPoemFolio(
+          poem,
+          globalIdx,
+          pos,
+          yaw,
+          this.maxAniso,
+          this.mats
+        );
+        folio.setWhisperCount(this.whisperCounts[poem.id] ?? 1);
+        this.folios.push(folio);
+        this.scene.add(folio.group);
+        globalIdx++;
+      });
     });
   }
 

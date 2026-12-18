@@ -280,7 +280,7 @@ const AppContent: React.FC = () => {
 
     const onWheel = (e: WheelEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest("aside, [role='dialog']")) return;
+      if (target?.closest("aside, [role='dialog'], [data-scroll-lock]")) return;
       if (Math.abs(e.deltaY) < 1) return;
 
       e.preventDefault();
@@ -293,7 +293,13 @@ const AppContent: React.FC = () => {
 
     const onTouchStart = (e: TouchEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest("aside, [role='dialog'], input, button")) return;
+      if (
+        target?.closest(
+          "aside, [role='dialog'], [data-scroll-lock], input, button"
+        )
+      ) {
+        return;
+      }
       if (e.touches.length === 1) {
         touchYRef.current = e.touches[0].clientY;
       }
@@ -626,12 +632,15 @@ const AppContent: React.FC = () => {
 
       {/* Semantic Editorial Overlays */}
       <HeroOverlay
+        poems={poems}
+        readIds={readIds}
         progress={progress}
         selectedPoem={selectedPoem}
         hoveredPoem={hoveredPoem}
         hoveredArtifact={hoveredArtifact}
         reducedMotion={prefersReducedMotion}
         onExplorePoems={() => handleNavigate(0.6)}
+        onSelectPoem={handleSelectPoem}
         onOpenAnthology={() => setAnthologyOpen(true)}
         onGoToAbout={() => handleNavigate(0.94)}
         onOpenLegal={(kind) => setInfoModal(kind)}

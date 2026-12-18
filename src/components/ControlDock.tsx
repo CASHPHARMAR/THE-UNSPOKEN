@@ -415,7 +415,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             onClick={onOpenAnthology}
             className="font-sans text-[11px] tracking-[0.18em] uppercase whitespace-nowrap shrink-0 text-[#DFA69E] light:text-[#9A5B58] hover:underline cursor-pointer"
           >
-            Titles &amp; Journeys &rarr;
+            All Titles ({poems.length}) &rarr;
           </button>
           <div className="flex items-center gap-1.5">
             {poems.map((poem) => {
