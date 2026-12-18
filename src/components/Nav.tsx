@@ -1,141 +1,98 @@
-import React, { useState, useEffect } from "react";
-import { useTheme } from "../context/ThemeContext";
+import React, { useState } from "react";
 
 interface NavProps {
-  isPastIntro?: boolean;
+  activeSection: "prologue" | "hero" | "poems" | "about";
+  onNavigate: (targetProgress: number) => void;
+  onOpenGuidelines: () => void;
 }
 
-export const Nav: React.FC<NavProps> = ({ isPastIntro = false }) => {
-  const { theme, toggleTheme } = useTheme();
+export const Nav: React.FC<NavProps> = ({
+  activeSection,
+  onNavigate,
+  onOpenGuidelines,
+}) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [scrolled, setScrolled] = useState(false);
 
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 40);
-    };
-    window.addEventListener("scroll", handleScroll, { passive: true });
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
+  const navItems: {
+    id: "prologue" | "hero" | "poems" | "about";
+    label: string;
+    progress: number;
+  }[] = [
+    { id: "prologue", label: "Home", progress: 0 },
+    { id: "hero", label: "Volume", progress: 0.34 },
+    { id: "poems", label: "Poems", progress: 0.6 },
+    { id: "about", label: "About", progress: 0.94 },
+  ];
 
-  // Determine colors based on theme and section
-  // Over the intro section, it is always on dark Midnight background
-  const isLight = theme === "light" && isPastIntro;
-
-  const textColor = isLight ? "text-[#1B1918]" : "text-[#F0E8E1]";
-  const mutedTextColor = isLight ? "text-[#55504E]" : "text-[#A7A0A0]";
-  const hoverColor = "hover:text-[#B89598]";
-  const navBg = scrolled
-    ? isLight
-      ? "bg-[#F0E8E1]/85 backdrop-blur-md shadow-xs border-b border-[#1B1918]/10"
-      : "bg-[#111113]/80 backdrop-blur-md border-b border-white/5"
-    : "bg-transparent";
+  const handleLinkClick = (progress: number) => {
+    setMobileMenuOpen(false);
+    onNavigate(progress);
+  };
 
   return (
-    <header
-      className={`fixed top-0 left-0 right-0 z-50 transition-colors duration-500 ${navBg}`}
-    >
+    <header className="fixed top-0 left-0 right-0 z-40 bg-[#0B080A]/90 border-b border-[#DFA69E]/18">
       <nav
-        className="max-w-7xl mx-auto px-6 sm:px-8 h-20 flex items-center justify-between"
+        className="max-w-7xl mx-auto px-6 sm:px-8 h-16 sm:h-18 flex items-center justify-between gap-8"
         aria-label="Main Navigation"
       >
-        {/* Left: Text Wordmark in Cormorant Garamond */}
-        <a
-          href="#top"
-          className={`font-heading text-2xl sm:text-3xl font-medium tracking-[0.16em] uppercase transition-colors duration-300 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#B89598] rounded-xs ${textColor}`}
-          aria-label="The Unspoken - Home"
+        {/* Zone 1: Brand Wordmark */}
+        <button
+          type="button"
+          onClick={() => handleLinkClick(0)}
+          className="font-heading text-xl sm:text-2xl font-medium tracking-[0.16em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 text-[#F3E1D3] hover:text-[#DFA69E] cursor-pointer"
+          aria-label="The Unspoken - Return to Prologue"
         >
           The Unspoken
-        </a>
+        </button>
 
-        {/* Desktop Navigation Links */}
-        <div className="hidden md:flex items-center space-x-10">
-          <a
-            href="#top"
-            className={`font-sans text-sm tracking-widest uppercase transition-colors duration-300 ${mutedTextColor} ${hoverColor} focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#B89598] rounded-xs`}
+        {/* Zone 2: Clean single-line text navigation links */}
+        <div className="hidden md:flex items-center gap-8">
+          {navItems.map((item) => {
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleLinkClick(item.progress)}
+                className={`font-sans text-xs tracking-[0.18em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer pb-0.5 border-b ${
+                  isActive
+                    ? "text-[#DFA69E] border-[#DFA69E]"
+                    : "text-[#CBB3AC] border-transparent hover:text-[#DFA69E]"
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={onOpenGuidelines}
+            className="font-sans text-xs tracking-[0.18em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer pb-0.5 border-b border-transparent text-[#CBB3AC] hover:text-[#DFA69E]"
           >
-            Home
-          </a>
-          <a
-            href="#library"
-            className={`font-sans text-sm tracking-widest uppercase transition-colors duration-300 ${mutedTextColor} ${hoverColor} focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#B89598] rounded-xs`}
-          >
-            Poems
-          </a>
-          <a
-            href="#about"
-            className={`font-sans text-sm tracking-widest uppercase transition-colors duration-300 ${mutedTextColor} ${hoverColor} focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#B89598] rounded-xs`}
-          >
-            About
-          </a>
+            Guidelines
+          </button>
         </div>
 
-        {/* Right: Theme Toggle & Account / Mobile Menu */}
-        <div className="flex items-center space-x-4 sm:space-x-6">
-          {/* Light / Dark Mode Toggle */}
-          <button
-            onClick={toggleTheme}
-            type="button"
-            className={`p-2 rounded-full transition-colors duration-300 ${textColor} ${hoverColor} focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#B89598]`}
-            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-            title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-          >
-            {theme === "dark" ? (
-              // Sun icon for switching to light
-              <svg
-                className="w-5 h-5 stroke-current"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="1.6"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="4" />
-                <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-              </svg>
-            ) : (
-              // Moon icon for switching to dark
-              <svg
-                className="w-5 h-5 stroke-current"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth="1.6"
-                aria-hidden="true"
-              >
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-              </svg>
-            )}
-          </button>
-
-          {/* Account Icon */}
+        {/* Zone 3: Single Primary Action & Mobile Drawer Trigger */}
+        <div className="flex items-center gap-3 shrink-0">
           <button
             type="button"
-            className={`p-2 rounded-full transition-colors duration-300 ${textColor} ${hoverColor} focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#B89598]`}
-            aria-label="Account profile"
-            title="Account profile"
+            onClick={() => handleLinkClick(0.6)}
+            className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-sans font-semibold tracking-wider uppercase whitespace-nowrap shrink-0 bg-[#DFA69E] hover:bg-[#e8b9b1] text-[#0E090B] transition-colors duration-200 cursor-pointer"
           >
-            <svg
-              className="w-5 h-5 stroke-current"
-              fill="none"
-              viewBox="0 0 24 24"
-              strokeWidth="1.6"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="8" r="4" />
-              <path d="M4 20c0-3.3 2.7-6 6-6h4c3.3 0 6 2.7 6 6" />
-            </svg>
+            Explore Poems
           </button>
 
-          {/* Mobile Menu Toggle Button */}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className={`md:hidden p-2 rounded-sm transition-colors duration-300 ${textColor} ${hoverColor} focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[#B89598]`}
+            className="md:hidden p-2 text-[#F3E1D3] hover:text-[#DFA69E] transition-colors duration-200 cursor-pointer"
             aria-label="Toggle navigation menu"
             aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? (
               <svg
-                className="w-6 h-6 stroke-current"
+                className="w-5 h-5 stroke-current"
                 fill="none"
                 viewBox="0 0 24 24"
                 strokeWidth="1.8"
@@ -145,7 +102,7 @@ export const Nav: React.FC<NavProps> = ({ isPastIntro = false }) => {
               </svg>
             ) : (
               <svg
-                className="w-6 h-6 stroke-current"
+                className="w-5 h-5 stroke-current"
                 fill="none"
                 viewBox="0 0 24 24"
                 strokeWidth="1.8"
@@ -158,36 +115,31 @@ export const Nav: React.FC<NavProps> = ({ isPastIntro = false }) => {
         </div>
       </nav>
 
-      {/* Mobile Menu Drawer */}
+      {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div
-          className={`md:hidden px-6 pt-4 pb-8 space-y-4 border-b transition-colors duration-300 ${
-            isLight
-              ? "bg-[#F0E8E1] border-[#1B1918]/10 text-[#1B1918]"
-              : "bg-[#111113] border-white/10 text-[#F0E8E1]"
-          }`}
-        >
-          <a
-            href="#top"
-            onClick={() => setMobileMenuOpen(false)}
-            className={`block py-2 text-base font-sans tracking-widest uppercase transition-colors ${mutedTextColor} ${hoverColor} focus-visible:ring-2 focus-visible:ring-[#B89598]`}
+        <div className="md:hidden px-6 pt-3 pb-6 space-y-3 border-b bg-[#0B080A] border-[#DFA69E]/20 text-[#F3E1D3]">
+          {navItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => handleLinkClick(item.progress)}
+              className={`block w-full text-left py-2 text-sm font-sans tracking-widest uppercase transition-colors ${
+                activeSection === item.id ? "text-[#DFA69E]" : "text-[#CBB3AC]"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              onOpenGuidelines();
+            }}
+            className="block w-full text-left py-2 text-sm font-sans tracking-widest uppercase text-[#CBB3AC] hover:text-[#DFA69E]"
           >
-            Home
-          </a>
-          <a
-            href="#library"
-            onClick={() => setMobileMenuOpen(false)}
-            className={`block py-2 text-base font-sans tracking-widest uppercase transition-colors ${mutedTextColor} ${hoverColor} focus-visible:ring-2 focus-visible:ring-[#B89598]`}
-          >
-            Poems
-          </a>
-          <a
-            href="#about"
-            onClick={() => setMobileMenuOpen(false)}
-            className={`block py-2 text-base font-sans tracking-widest uppercase transition-colors ${mutedTextColor} ${hoverColor} focus-visible:ring-2 focus-visible:ring-[#B89598]`}
-          >
-            About
-          </a>
+            Guidelines
+          </button>
         </div>
       )}
     </header>
