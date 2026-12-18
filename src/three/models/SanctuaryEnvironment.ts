@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { MoodEffect, StudyArtifact } from "../../data/poems";
+import type { MoodEffect, PoemItem, StudyArtifact } from "../../data/poems";
 import {
   createColophonTexture,
   createContactShadowTexture,
@@ -11,6 +11,8 @@ export interface SanctuaryEnvironmentHandle {
   deskFocusPosition: THREE.Vector3;
   deskCameraPosition: THREE.Vector3;
   studyProxies: THREE.Mesh[];
+  starProxies: THREE.Mesh[];
+  setStarsForPoems: (poems: PoemItem[]) => void;
   update: (elapsed: number, mood: MoodEffect, candleWarmth?: number) => void;
   dispose: () => void;
 }
@@ -127,6 +129,52 @@ export function createSanctuaryEnvironment(
       group.add(arch);
     }
   }
+
+  // 3b. Tall Gothic Stained-Glass Alcove Window behind the gallery & desk (z = -15.4)
+  const glassGroup = new THREE.Group();
+  glassGroup.position.set(0, 0, -15.35);
+  group.add(glassGroup);
+
+  const glassFrameMat = mats.roseBronze;
+  const stainedGlassMat = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color("#b4797c"),
+    emissive: new THREE.Color("#4f282a"),
+    emissiveIntensity: 0.45,
+    roughness: 0.16,
+    metalness: 0.06,
+    transparent: true,
+    opacity: 0.52,
+    side: THREE.DoubleSide,
+  });
+  localMaterials.push(stainedGlassMat);
+
+  const lancetGeo = new THREE.PlaneGeometry(1.45, 6.2);
+  geometries.push(lancetGeo);
+  for (const xOffset of [-1.75, 0, 1.75]) {
+    const pane = new THREE.Mesh(lancetGeo, stainedGlassMat);
+    pane.position.set(xOffset, 4.3, 0);
+    glassGroup.add(pane);
+  }
+
+  const mullionGeo = new THREE.BoxGeometry(0.08, 6.4, 0.08);
+  geometries.push(mullionGeo);
+  for (const mx of [-2.55, -0.88, 0.88, 2.55]) {
+    const mullion = new THREE.Mesh(mullionGeo, glassFrameMat);
+    mullion.position.set(mx, 4.3, 0.03);
+    glassGroup.add(mullion);
+  }
+
+  const roseWindowGeo = new THREE.RingGeometry(0.45, 1.12, 24);
+  geometries.push(roseWindowGeo);
+  const roseWindow = new THREE.Mesh(roseWindowGeo, stainedGlassMat);
+  roseWindow.position.set(0, 8.35, 0.02);
+  glassGroup.add(roseWindow);
+
+  const roseRimGeo = new THREE.TorusGeometry(1.14, 0.06, 10, 32);
+  geometries.push(roseRimGeo);
+  const roseRim = new THREE.Mesh(roseRimGeo, glassFrameMat);
+  roseRim.position.set(0, 8.35, 0.04);
+  glassGroup.add(roseRim);
 
   // 4. Author's Writing Desk & Interactive Colophon Objects (Act III at z = -11.4)
   const deskGroup = new THREE.Group();
@@ -276,6 +324,19 @@ export function createSanctuaryEnvironment(
   flameMesh.position.set(1.18, 1.4, -0.42);
   deskGroup.add(flameMesh);
 
+  // Brass Wax Seal Stamp prop on the Study Desk
+  const stampBaseGeo = new THREE.CylinderGeometry(0.065, 0.075, 0.032, 16);
+  const stampHandleGeo = new THREE.CylinderGeometry(0.024, 0.038, 0.14, 14);
+  geometries.push(stampBaseGeo, stampHandleGeo);
+  const stampBase = new THREE.Mesh(stampBaseGeo, mats.antiqueBrass);
+  stampBase.position.set(-0.98, 1.12, -0.34);
+  stampBase.castShadow = true;
+  deskGroup.add(stampBase);
+  const stampHandle = new THREE.Mesh(stampHandleGeo, mats.obsidianStone);
+  stampHandle.position.set(-0.98, 1.205, -0.34);
+  stampHandle.castShadow = true;
+  deskGroup.add(stampHandle);
+
   // Interactive Layer 1 Proxy Meshes on Desk Objects
   const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
   localMaterials.push(proxyMat);
@@ -298,7 +359,53 @@ export function createSanctuaryEnvironment(
   addStudyProxy("pen", [0.8, 0.45, 0.7], [0.75, 1.24, 0.02]);
   addStudyProxy("envelope", [0.7, 0.35, 0.55], [-1.05, 1.22, 0.16]);
   addStudyProxy("colophon", [1.45, 0.32, 1.0], [-0.22, 1.22, 0.05]);
+  addStudyProxy("waxSeal", [0.42, 0.42, 0.42], [-0.98, 1.2, -0.34]);
   addStudyProxy("candle", [0.42, 0.55, 0.42], [1.18, 1.32, -0.42]);
+
+  // 4b. Overhead Starfield Vault (clickable constellation stars mapped to poems)
+  const starGroup = new THREE.Group();
+  group.add(starGroup);
+  const starProxies: THREE.Mesh[] = [];
+  const starMeshes: THREE.Mesh[] = [];
+  const starGeo = new THREE.OctahedronGeometry(0.095, 0);
+  const starHitGeo = new THREE.SphereGeometry(0.36, 8, 8);
+  geometries.push(starGeo, starHitGeo);
+  const starMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#f3d7ce"),
+    transparent: true,
+    opacity: 0.88,
+  });
+  localMaterials.push(starMat);
+
+  const setStarsForPoems = (poems: PoemItem[]) => {
+    for (const m of starMeshes) starGroup.remove(m);
+    for (const p of starProxies) starGroup.remove(p);
+    starMeshes.length = 0;
+    starProxies.length = 0;
+
+    poems.forEach((poem, idx) => {
+      const t = poems.length === 1 ? 0.5 : idx / (poems.length - 1);
+      const angle = THREE.MathUtils.lerp(-1.18, 1.18, t);
+      const ring = idx % 3;
+      const radius = 5.4 + ring * 2.1;
+      const sx = Math.sin(angle) * radius;
+      const sy = 5.6 + Math.cos(t * Math.PI) * 1.3 + (idx % 2) * 0.45;
+      const sz = -2.2 - Math.cos(angle) * radius * 0.78;
+
+      const star = new THREE.Mesh(starGeo, starMat);
+      star.position.set(sx, sy, sz);
+      starGroup.add(star);
+      starMeshes.push(star);
+
+      const hit = new THREE.Mesh(starHitGeo, proxyMat);
+      hit.position.set(sx, sy, sz);
+      hit.layers.set(1);
+      hit.userData.poemId = poem.id;
+      hit.userData.isStar = true;
+      starGroup.add(hit);
+      starProxies.push(hit);
+    });
+  };
 
   // 5. Instanced Floating Dust / Ember / Dawn Motes (160 particles, zero GC)
   const dustCount = 160;
@@ -433,6 +540,28 @@ export function createSanctuaryEnvironment(
     );
     flameMesh.visible = candleWarmth > 0.08;
 
+    // Stained-glass alcove glow reacts to mood & candle warmth
+    stainedGlassMat.emissiveIntensity =
+      (mood === "dawn" ? 0.75 : mood === "rain" ? 0.3 : 0.48) *
+      (0.55 + candleWarmth * 0.45);
+    stainedGlassMat.color.set(
+      mood === "dawn"
+        ? "#e7b89c"
+        : mood === "rain"
+          ? "#8c9bb3"
+          : mood === "embers"
+            ? "#c87b6f"
+            : "#b4797c"
+    );
+
+    // Gentle twinkle across overhead starfield vault
+    for (let i = 0; i < starMeshes.length; i++) {
+      const m = starMeshes[i];
+      const twinkle = 0.8 + Math.sin(elapsed * 1.9 + i * 1.3) * 0.28;
+      m.scale.setScalar(twinkle);
+      m.rotation.y = elapsed * 0.35 + i;
+    }
+
     for (let i = 0; i < dustCount; i++) {
       const s = dustSeeds[i];
       const yCycle =
@@ -505,6 +634,8 @@ export function createSanctuaryEnvironment(
     deskFocusPosition,
     deskCameraPosition,
     studyProxies,
+    starProxies,
+    setStarsForPoems,
     update,
     dispose,
   };

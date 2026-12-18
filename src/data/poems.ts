@@ -1,5 +1,62 @@
 export type MoodEffect = "motes" | "rain" | "dawn" | "embers";
 export type PoemLayoutStyle = "free-verse" | "centered" | "staggered" | "prose";
+export type ReaderPaperTheme = "obsidian" | "parchment" | "ivory" | "sepia";
+export type WaxSealColor = "crimson" | "rose" | "gold" | "obsidian";
+
+export const CHAMBER_WINGS = [
+  "All Wings",
+  "Volume I · After Midnight",
+  "Volume II · First Light",
+  "Volume III · Quiet Hours",
+] as const;
+
+export const READER_PAPER_THEMES: Record<
+  ReaderPaperTheme,
+  { label: string; bg: string; text: string; muted: string; accent: string; border: string }
+> = {
+  obsidian: {
+    label: "Obsidian",
+    bg: "#0F0A0C",
+    text: "#F3E1D3",
+    muted: "#CBB3AC",
+    accent: "#DFA69E",
+    border: "rgba(223, 166, 158, 0.26)",
+  },
+  parchment: {
+    label: "Parchment",
+    bg: "#F3E6D3",
+    text: "#251B18",
+    muted: "#644D46",
+    accent: "#8E4B45",
+    border: "rgba(142, 75, 69, 0.28)",
+  },
+  ivory: {
+    label: "Ivory",
+    bg: "#FBF7F2",
+    text: "#1C1618",
+    muted: "#5D4F52",
+    accent: "#9A5B58",
+    border: "rgba(138, 92, 90, 0.26)",
+  },
+  sepia: {
+    label: "Aged Sepia",
+    bg: "#211813",
+    text: "#EFE0CE",
+    muted: "#C1AA97",
+    accent: "#D9A077",
+    border: "rgba(217, 160, 119, 0.28)",
+  },
+};
+
+export const WAX_SEAL_COLORS: Record<
+  WaxSealColor,
+  { label: string; hex: string; border: string }
+> = {
+  crimson: { label: "Velvet Crimson", hex: "#8F2431", border: "#DFA69E" },
+  rose: { label: "Antique Rose", hex: "#A86464", border: "#F3D7CE" },
+  gold: { label: "Burnished Gold", hex: "#9E7836", border: "#F1D8A5" },
+  obsidian: { label: "Black Wax", hex: "#241B1E", border: "#B89A94" },
+};
 
 export interface PoemItem {
   id: string;
@@ -18,6 +75,10 @@ export interface PoemItem {
   pdfUrl?: string;
   coverImageUrl?: string;
   layoutStyle?: PoemLayoutStyle;
+  feelings?: string[];
+  nextPoemId?: string;
+  giftOpens?: number;
+  stanzaPageMap?: number[];
   translationLanguage?: string;
   translationTitle?: string;
   translationStanzas?: string[][];
@@ -59,7 +120,7 @@ export interface PoemResonanceCounts {
 }
 
 export interface StudyArtifact {
-  id: "pen" | "envelope" | "colophon";
+  id: "pen" | "envelope" | "colophon" | "waxSeal";
   title: string;
   kicker: string;
   paragraphs: string[];
@@ -89,8 +150,17 @@ export const STUDY_ARTIFACTS: Record<StudyArtifact["id"], StudyArtifact> = {
     kicker: "Study Object · Edition Note",
     title: "About This 3D Edition",
     paragraphs: [
-      "Crafted as a living literary sanctuary where typography, candlelit stone, drifting manuscripts, and spoken cadence share one quiet chamber.",
-      "Switch freely between Midnight and Ivory atmospheres, compose quote cards from any stanza, or leave a whisper for the next reader who passes through.",
+      "Crafted as a living literary sanctuary where typography, candlelit stone, drifting manuscripts, and spoken cadence remain wholly inside this chamber.",
+      "Switch freely between Midnight and Ivory atmospheres, compose in-site quote cards, or leave a whisper for the next reader who passes through.",
+    ],
+  },
+  waxSeal: {
+    id: "waxSeal",
+    kicker: "Study Object · Brass Wax Stamp",
+    title: "The Sanctuary Seal",
+    paragraphs: [
+      "Each sealed poem link carries your chosen wax seal impression into another reader's quiet evening—opening directly inside this sanctuary without files ever leaving the chamber.",
+      "Choose crimson, antique rose, burnished gold, or black wax when gifting any poem from the reader drawer.",
     ],
   },
 };
@@ -397,8 +467,8 @@ export const LEGAL_DOCUMENTS = {
     title: "Community Guidelines",
     subtitle: "Preserving a thoughtful literary space",
     paragraphs: [
-      "The Unspoken is built around quiet reflection, honesty, and care for language. All original verses and essays in this collection remain the intellectual property of Calvin Selassie.",
-      "You are warmly invited to quote brief excerpts or export quote cards with attribution when sharing reflections with others, and to leave gentle, respectful whispers in the reader guestbook.",
+      "The Unspoken is built around quiet reflection, honesty, and care for language. All original verses, PDFs, and essays in this collection remain the intellectual property of Calvin Selassie and reside exclusively inside this website.",
+      "To respect the author's manuscripts, poems cannot be downloaded, copied, printed, or exported—instead, invite others directly into the sanctuary with sealed gift links or in-site quote links, and leave gentle whispers in the reader guestbook.",
     ],
   },
 } as const;

@@ -125,29 +125,11 @@ input[type="range"].unspoken-slider::-webkit-slider-thumb:hover {
   }
 }
 
-@page {
-  size: A5 portrait;
-  margin: 16mm;
-}
-
 @media print {
-  body * {
+  html,
+  body,
+  #root {
+    display: none !important;
     visibility: hidden !important;
   }
-  #chapbook-print-root,
-  #chapbook-print-root * {
-    visibility: visible !important;
-  }
-  #chapbook-print-root {
-    position: fixed !important;
-    inset: 0 !important;
-    background: #ffffff !important;
-    color: #161214 !important;
-    overflow: visible !important;
-    padding: 0 !important;
-  }
-  .chapbook-page-break {
-    break-after: page;
-  }
 }
-

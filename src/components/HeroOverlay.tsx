@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, FileText, Search } from "lucide-react";
-import { STUDY_ARTIFACTS, type PoemItem, type StudyArtifact } from "../data/poems";
+import { ChevronDown, ChevronUp, FileText, Search, Sparkles } from "lucide-react";
+import {
+  CHAMBER_WINGS,
+  STUDY_ARTIFACTS,
+  type PoemItem,
+  type StudyArtifact,
+} from "../data/poems";
 import { PATHS, LOGO_ALT, LOGO_FULL_SIZE } from "../config/site";
 import { PWAInstallButton } from "./PWAInstallButton";
 
@@ -8,11 +13,14 @@ interface HeroOverlayProps {
   poems: PoemItem[];
   readIds: string[];
   progress: number;
+  activeWing: string;
   selectedPoem: PoemItem | null;
   hoveredPoem: { poem: PoemItem; x: number; y: number } | null;
   hoveredArtifact: { id: StudyArtifact["id"] | "candle"; x: number; y: number } | null;
   reducedMotion: boolean;
   onExplorePoems: () => void;
+  onChangeWing: (wing: string) => void;
+  onDrawOraclePoem: () => void;
   onSelectPoem: (poem: PoemItem) => void;
   onOpenAnthology: () => void;
   onGoToAbout: () => void;
@@ -23,37 +31,55 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   poems,
   readIds,
   progress,
+  activeWing,
   selectedPoem,
   hoveredPoem,
   hoveredArtifact,
   reducedMotion,
   onExplorePoems,
+  onChangeWing,
+  onDrawOraclePoem,
   onSelectPoem,
   onOpenAnthology,
   onGoToAbout,
   onOpenLegal,
 }) => {
   const [titleQuery, setTitleQuery] = useState("");
-  const [selectedTheme, setSelectedTheme] = useState<string>("All");
+  const [selectedFeeling, setSelectedFeeling] = useState<string>("All");
   const [titlesCollapsed, setTitlesCollapsed] = useState(false);
 
-  const themes = useMemo(() => {
-    return ["All", ...Array.from(new Set(poems.map((p) => p.theme)))];
+  const feelingChips = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of poems) {
+      if (p.theme) set.add(p.theme);
+      for (const f of p.feelings ?? []) {
+        set.add(f);
+      }
+    }
+    return ["All", ...Array.from(set)];
   }, [poems]);
 
   const filteredPoems = useMemo(() => {
     const q = titleQuery.trim().toLowerCase();
     return poems.filter((p) => {
-      if (selectedTheme !== "All" && p.theme !== selectedTheme) return false;
+      if (activeWing !== "All Wings" && p.volume !== activeWing) return false;
+      if (
+        selectedFeeling !== "All" &&
+        p.theme !== selectedFeeling &&
+        !(p.feelings ?? []).includes(selectedFeeling)
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         p.title.toLowerCase().includes(q) ||
         p.theme.toLowerCase().includes(q) ||
         p.volume.toLowerCase().includes(q) ||
-        p.number.toLowerCase().includes(q)
+        p.number.toLowerCase().includes(q) ||
+        (p.feelings ?? []).some((f) => f.toLowerCase().includes(q))
       );
     });
-  }, [poems, titleQuery, selectedTheme]);
+  }, [poems, titleQuery, selectedFeeling, activeWing]);
 
   const prologueOpacity = reducedMotion
     ? 0
@@ -125,7 +151,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               Some feelings only make sense in words.
             </h1>
             <p className="font-sans text-sm sm:text-base leading-relaxed mb-7 text-[#CBB3AC] light:text-[#5D4F52]">
-              A collection of words left unsaid — drag the open book page, or tap any title in the sanctuary to open its manuscript.
+              A collection of words left unsaid — drag the open book page, look upward to the starlit vault, or tap any title to open its manuscript.
             </p>
             <div className="flex flex-wrap items-center gap-4">
               <button
@@ -154,46 +180,75 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         </div>
       )}
 
-      {/* Act 2: Poetry Sanctuary — Full Title Directory for Large Collections */}
+      {/* Act 2: Poetry Sanctuary — Chamber Wings + Find by Feeling + Oracle Draw + Full Title Directory */}
       {galleryOpacity > 0.02 && (
         <div
           data-scroll-lock="true"
-          className={`absolute top-20 left-4 sm:left-10 right-4 sm:right-auto sm:w-[min(560px,46vw)] max-h-[calc(100vh-12rem)] flex flex-col transition-opacity duration-200 ${
+          className={`absolute top-20 left-4 sm:left-10 right-4 sm:right-auto sm:w-[min(580px,48vw)] max-h-[calc(100vh-12rem)] flex flex-col transition-opacity duration-200 ${
             galleryOpacity > 0.25 ? "pointer-events-auto" : "pointer-events-none"
           }`}
           style={{ opacity: galleryOpacity }}
         >
           <div className="border shadow-2xl bg-[#0F0A0C]/92 border-[#DFA69E]/28 text-[#F3E1D3] light:bg-[#FBF7F2]/94 light:border-[#8A5C5A]/28 light:text-[#1C1618] flex flex-col overflow-hidden">
             {/* Directory Header */}
-            <div className="px-4 py-3 border-b border-[#DFA69E]/18 light:border-[#8A5C5A]/18 flex items-center justify-between gap-3">
+            <div className="px-4 py-3 border-b border-[#DFA69E]/18 light:border-[#8A5C5A]/18 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="font-sans text-[10px] tracking-[0.22em] uppercase block text-[#DFA69E] light:text-[#9A5B58]">
-                  Sanctuary Directory &middot; {poems.length} Poems
+                  Sanctuary Directory &middot; {filteredPoems.length} of {poems.length} Titles
                 </span>
                 <h2 className="font-heading text-2xl sm:text-3xl font-normal leading-tight">
                   The Poetry Sanctuary
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setTitlesCollapsed((c) => !c)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-sans tracking-wider uppercase border border-[#DFA69E]/28 hover:border-[#DFA69E] text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/28 light:text-[#5D4F52] cursor-pointer shrink-0"
-              >
-                {titlesCollapsed ? (
-                  <>
-                    Show Titles <ChevronDown className="w-3.5 h-3.5" />
-                  </>
-                ) : (
-                  <>
-                    Hide List <ChevronUp className="w-3.5 h-3.5" />
-                  </>
-                )}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onDrawOraclePoem}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-sans font-semibold tracking-wider uppercase bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] cursor-pointer shrink-0"
+                  title="Draw a poem suited for tonight"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Draw Poem
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTitlesCollapsed((c) => !c)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-sans tracking-wider uppercase border border-[#DFA69E]/28 hover:border-[#DFA69E] text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/28 light:text-[#5D4F52] cursor-pointer shrink-0"
+                >
+                  {titlesCollapsed ? (
+                    <>
+                      Show Titles <ChevronDown className="w-3.5 h-3.5" />
+                    </>
+                  ) : (
+                    <>
+                      Hide <ChevronUp className="w-3.5 h-3.5" />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {!titlesCollapsed && (
               <>
-                {/* Search + Mood Filter Pills */}
+                {/* Volume Chamber Wings */}
+                <div className="px-4 py-2 border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/12 flex items-center gap-1 overflow-x-auto">
+                  {CHAMBER_WINGS.map((wing) => (
+                    <button
+                      key={wing}
+                      type="button"
+                      onClick={() => onChangeWing(wing)}
+                      className={`px-2.5 py-1 text-[10px] font-sans tracking-wider uppercase border whitespace-nowrap cursor-pointer transition-colors ${
+                        activeWing === wing
+                          ? "border-[#DFA69E] bg-[#DFA69E] text-[#0E090B] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                          : "border-[#DFA69E]/18 text-[#CBB3AC] hover:border-[#DFA69E]/45 light:border-[#8A5C5A]/18 light:text-[#5D4F52]"
+                      }`}
+                    >
+                      {wing}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Search + Find by Feeling Motif Chips */}
                 <div className="px-4 py-2.5 border-b border-[#DFA69E]/14 light:border-[#8A5C5A]/14 space-y-2">
                   <div className="relative">
                     <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[#CBB3AC] light:text-[#5D4F52]" />
@@ -201,33 +256,33 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                       type="text"
                       value={titleQuery}
                       onChange={(e) => setTitleQuery(e.target.value)}
-                      placeholder={`Search all ${poems.length} titles...`}
+                      placeholder={`Search all ${poems.length} titles or feelings...`}
                       className="w-full pl-8 pr-3 py-1.5 text-xs bg-black/25 border border-[#DFA69E]/22 text-[#F3E1D3] placeholder:text-[#CBB3AC]/60 light:bg-white/75 light:border-[#8A5C5A]/22 light:text-[#1C1618]"
                     />
                   </div>
                   <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
-                    {themes.map((t) => (
+                    {feelingChips.map((chip) => (
                       <button
-                        key={t}
+                        key={chip}
                         type="button"
-                        onClick={() => setSelectedTheme(t)}
+                        onClick={() => setSelectedFeeling(chip)}
                         className={`px-2 py-0.5 text-[10px] font-sans tracking-wider uppercase border whitespace-nowrap cursor-pointer transition-colors ${
-                          selectedTheme === t
+                          selectedFeeling === chip
                             ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] light:border-[#9A5B58] light:bg-[#9A5B58]/15 light:text-[#9A5B58]"
                             : "border-[#DFA69E]/18 text-[#CBB3AC] hover:border-[#DFA69E]/45 light:border-[#8A5C5A]/18 light:text-[#5D4F52]"
                         }`}
                       >
-                        {t}
+                        {chip}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* All Titles Grid — Shows EVERY Poem Title for Direct Selection */}
-                <div className="p-3 overflow-y-auto max-h-[calc(100vh-22rem)] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {/* All Titles Grid — Titles Only (no excerpts) */}
+                <div className="p-3 overflow-y-auto max-h-[calc(100vh-24rem)] grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {filteredPoems.length === 0 ? (
                     <p className="col-span-full py-6 text-center text-xs text-[#CBB3AC] light:text-[#5D4F52]">
-                      No titles match &ldquo;{titleQuery}&rdquo;.
+                      No titles match your current wing or mood filter.
                     </p>
                   ) : (
                     filteredPoems.map((poem) => {
@@ -264,7 +319,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         </div>
       )}
 
-      {/* Floating Hover Tooltip over 3D Poem Folio (Title Only) */}
+      {/* Floating Hover Tooltip over 3D Poem Folio or Constellation Star (Title Only) */}
       {hoveredPoem && !selectedPoem && (
         <div
           className="fixed px-3.5 py-2 border shadow-lg transition-opacity duration-150 pointer-events-none bg-[#0F0A0C]/94 border-[#DFA69E]/30 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/30 light:text-[#1C1618]"
@@ -324,7 +379,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
             </h2>
             <p className="font-sans text-sm leading-relaxed mb-5 text-[#CBB3AC] light:text-[#5D4F52]">
               Words penned in solitude, gathered for those who listen with their
-              hearts. Every volume and folio in this 3D study holds an unspoken chapter.
+              hearts. Every volume and folio in this 3D study remains exclusively inside The Unspoken.
             </p>
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <PWAInstallButton />

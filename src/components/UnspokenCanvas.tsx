@@ -13,6 +13,8 @@ interface UnspokenCanvasProps {
   theme: "dark" | "light";
   moodEffect: MoodEffect;
   qualityTier: QualityTier;
+  activeWing: string;
+  hourTint: "midnight" | "dawn" | "day" | "dusk" | null;
   autoOrbit: boolean;
   reducedMotion: boolean;
   onProgressChange: (progress: number) => void;
@@ -41,6 +43,8 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   theme,
   moodEffect,
   qualityTier,
+  activeWing,
+  hourTint,
   autoOrbit,
   reducedMotion,
   onProgressChange,
@@ -143,6 +147,14 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   useEffect(() => {
     sceneRef.current?.setCandleWarmth(candleWarmth);
   }, [candleWarmth, sceneRef]);
+
+  useEffect(() => {
+    sceneRef.current?.setVolumeWing(activeWing);
+  }, [activeWing, sceneRef]);
+
+  useEffect(() => {
+    sceneRef.current?.setHourTint(hourTint);
+  }, [hourTint, sceneRef]);
 
   return (
     <div

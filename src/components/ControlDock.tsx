@@ -1,12 +1,14 @@
 import React, { useState } from "react";
 import {
   BookOpen,
+  CloudSun,
   Compass,
   Film,
   Flame,
   ListMusic,
   Moon,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Volume2,
   VolumeX,
@@ -27,6 +29,7 @@ interface ControlDockProps {
   qualityTier: QualityTier;
   moodEffect: MoodEffect;
   candleWarmth: number;
+  autoWeatherSync: boolean;
   activeJourney: { journey: MoodJourney; stepIndex: number } | null;
   soundMuted: boolean;
   soundLevels: SoundscapeLevels;
@@ -34,9 +37,11 @@ interface ControlDockProps {
   onProgressScrub: (value: number) => void;
   onSelectChapter: (progress: number) => void;
   onSelectPoem: (poem: PoemItem) => void;
+  onDrawOraclePoem: () => void;
   onToggleAutoOrbit: () => void;
   onResetCamera: () => void;
   onToggleTheme: () => void;
+  onToggleAutoWeatherSync: () => void;
   onChangeQuality: (tier: QualityTier) => void;
   onChangeMood: (mood: MoodEffect) => void;
   onChangeCandleWarmth: (warmth: number) => void;
@@ -60,6 +65,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   qualityTier,
   moodEffect,
   candleWarmth,
+  autoWeatherSync,
   activeJourney,
   soundMuted,
   soundLevels,
@@ -67,9 +73,11 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onProgressScrub,
   onSelectChapter,
   onSelectPoem,
+  onDrawOraclePoem,
   onToggleAutoOrbit,
   onResetCamera,
   onToggleTheme,
+  onToggleAutoWeatherSync,
   onChangeQuality,
   onChangeMood,
   onChangeCandleWarmth,
@@ -208,21 +216,36 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="text-[#CBB3AC] light:text-[#5D4F52]">Sanctuary Light</span>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="inline-flex items-center gap-1.5 px-3 py-1 border border-[#DFA69E]/30 light:border-[#8A5C5A]/30 cursor-pointer uppercase tracking-wider"
-            >
-              {theme === "dark" ? (
-                <>
-                  <Moon className="w-3.5 h-3.5 text-[#DFA69E]" /> Midnight
-                </>
-              ) : (
-                <>
-                  <Sun className="w-3.5 h-3.5 text-[#9A5B58]" /> Ivory
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleAutoWeatherSync}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 border cursor-pointer uppercase tracking-wider ${
+                  autoWeatherSync
+                    ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                    : "border-[#DFA69E]/20 text-[#CBB3AC] light:border-[#8A5C5A]/20 light:text-[#5D4F52]"
+                }`}
+                title="Sync Sanctuary particles and lighting to your local time & sky"
+              >
+                <CloudSun className="w-3.5 h-3.5" />
+                {autoWeatherSync ? "Live Sky On" : "Sync Sky"}
+              </button>
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="inline-flex items-center gap-1.5 px-3 py-1 border border-[#DFA69E]/30 light:border-[#8A5C5A]/30 cursor-pointer uppercase tracking-wider"
+              >
+                {theme === "dark" ? (
+                  <>
+                    <Moon className="w-3.5 h-3.5 text-[#DFA69E]" /> Midnight
+                  </>
+                ) : (
+                  <>
+                    <Sun className="w-3.5 h-3.5 text-[#9A5B58]" /> Ivory
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           <label className="flex items-center justify-between gap-3 text-xs">
@@ -348,6 +371,15 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onDrawOraclePoem}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans tracking-wider uppercase border border-[#DFA69E]/28 text-[#DFA69E] hover:bg-[#DFA69E] hover:text-[#0E090B] light:border-[#8A5C5A]/28 light:text-[#9A5B58] cursor-pointer whitespace-nowrap"
+              title="Draw Tonight's Poem"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Draw</span>
+            </button>
             <button
               type="button"
               onClick={onTurnHeroPage}

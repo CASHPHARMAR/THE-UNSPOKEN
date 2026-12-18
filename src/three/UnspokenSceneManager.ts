@@ -108,6 +108,8 @@ export class UnspokenSceneManager {
   private theme: "dark" | "light" = "dark";
   private moodEffect: MoodEffect = "motes";
   private qualityTier: QualityTier = "cinematic";
+  private activeWing = "All Wings";
+  private hourTint: "midnight" | "dawn" | "day" | "dusk" | null = null;
 
   private focusedPoemId: string | null = null;
   private hoveredPoemId: string | null = null;
@@ -313,6 +315,8 @@ export class UnspokenSceneManager {
         globalIdx++;
       });
     });
+
+    this.sanctuary.setStarsForPoems(poems);
   }
 
   public setWhisperCounts(counts: Record<string, number>) {
@@ -345,6 +349,14 @@ export class UnspokenSceneManager {
 
   public setFeaturedPoem(poem: PoemItem, animateFlip = true) {
     this.heroBook.setFeaturedPoem(poem, animateFlip);
+  }
+
+  public setVolumeWing(wing: string) {
+    this.activeWing = wing;
+  }
+
+  public setHourTint(tint: "midnight" | "dawn" | "day" | "dusk" | null) {
+    this.hourTint = tint;
   }
 
   private bindEvents() {
@@ -410,6 +422,7 @@ export class UnspokenSceneManager {
     this.raycaster.setFromCamera(_pointer, this.camera);
     const targets: THREE.Object3D[] = [
       ...this.folios.map((f) => f.hitProxy),
+      ...this.sanctuary.starProxies,
       ...this.sanctuary.studyProxies,
       this.heroBook.hitProxy,
     ];
@@ -672,9 +685,20 @@ export class UnspokenSceneManager {
       const elapsed = this.clock.elapsedTime;
       const isLight = this.theme === "light";
 
-      // Smooth Midnight <-> Ivory atmosphere transition
+      // Smooth Midnight <-> Ivory atmosphere transition + Wing & Time-of-day tinting
       const colorAlpha = 1 - Math.exp(-delta * 4.0);
       _targetBg.copy(isLight ? _lightBg : _darkBg);
+      if (!isLight && this.hourTint === "dawn") {
+        _targetBg.lerp(new THREE.Color("#211419"), 0.55);
+      } else if (!isLight && this.hourTint === "dusk") {
+        _targetBg.lerp(new THREE.Color("#18101c"), 0.45);
+      } else if (this.activeWing.includes("Volume I")) {
+        _targetBg.lerp(new THREE.Color(isLight ? "#e6d8cf" : "#12090d"), 0.35);
+      } else if (this.activeWing.includes("Volume II")) {
+        _targetBg.lerp(new THREE.Color(isLight ? "#ece3d5" : "#120e0b"), 0.35);
+      } else if (this.activeWing.includes("Volume III")) {
+        _targetBg.lerp(new THREE.Color(isLight ? "#e3dfe5" : "#0b0c12"), 0.35);
+      }
       if (this.scene.background instanceof THREE.Color) {
         this.scene.background.lerp(_targetBg, colorAlpha);
         this.fog.color.copy(this.scene.background);
@@ -721,6 +745,15 @@ export class UnspokenSceneManager {
       this.galleryGlow.intensity =
         ((isLight ? 3.2 : 4.5) + flicker * 1.1) * (0.45 + this.candleWarmth * 0.55);
       this.deskGlow.intensity = ((isLight ? 2.5 : 3.5) + flicker * 0.9) * this.candleWarmth;
+
+      // Highlight folios matching selected Volume Chamber Wing
+      for (const f of this.folios) {
+        const wingMatch =
+          this.activeWing === "All Wings" || f.poem.volume === this.activeWing;
+        f.group.scale.setScalar(
+          THREE.MathUtils.damp(f.group.scale.x, wingMatch ? 1 : 0.88, 6.0, delta)
+        );
+      }
 
       // Update spatial audio panning gently based on camera X offset
       const nextPan = THREE.MathUtils.clamp(-this.camera.position.x * 0.08, -0.65, 0.65);

@@ -16,7 +16,6 @@ import {
   GiftComposeModal,
   GiftEnvelopeReveal,
 } from "./components/GiftPoemModal";
-import { PrintChapbookOverlay } from "./components/PrintChapbookOverlay";
 import { OfflineIndicator } from "./components/PWAInstallButton";
 import { AdminDashboard } from "./components/admin/AdminDashboard";
 import {
@@ -27,6 +26,7 @@ import {
   type PoemResonanceCounts,
   type PromptItem,
   type StudyArtifact,
+  type WaxSealColor,
   type WhisperItem,
 } from "./data/poems";
 import { PATHS } from "./config/site";
@@ -45,6 +45,7 @@ import {
   fetchPrompts,
   fetchResonanceMap,
   fetchWhispers,
+  incrementGiftOpen,
   incrementPoemView,
   incrementResonance,
   upsertPoem,
@@ -108,6 +109,11 @@ const AppContent: React.FC = () => {
   const [qualityTier, setQualityTier] = useState<QualityTier>("cinematic");
   const [moodOverride, setMoodOverride] = useState<MoodEffect | null>(null);
   const [candleWarmth, setCandleWarmth] = useState(1.0);
+  const [activeWing, setActiveWing] = useState("All Wings");
+  const [autoWeatherSync, setAutoWeatherSync] = useState(false);
+  const [hourTint, setHourTint] = useState<
+    "midnight" | "dawn" | "day" | "dusk" | null
+  >(null);
   const [activeJourney, setActiveJourney] = useState<{
     journey: MoodJourney;
     stepIndex: number;
@@ -119,14 +125,21 @@ const AppContent: React.FC = () => {
   const [quoteModal, setQuoteModal] = useState<{
     poem: PoemItem;
     stanzaIdx: number;
+    cardStyle?: "midnight" | "ivory";
+    seal?: WaxSealColor;
   } | null>(null);
   const [giftModalPoem, setGiftModalPoem] = useState<PoemItem | null>(null);
   const [incomingGift, setIncomingGift] = useState<{
     poem: PoemItem;
     recipient?: string;
     message?: string;
+    sealColor?: WaxSealColor;
   } | null>(null);
-  const [chapbookPrintPoems, setChapbookPrintPoems] = useState<PoemItem[]>([]);
+
+  // New arrival count since last visit
+  const [seenIds, setSeenIds] = useState<string[]>(() =>
+    loadJsonStorage("unspoken-seen-ids-v1", [])
+  );
 
   // Audio state
   const [soundMuted, setSoundMuted] = useState(() => soundscape.isMuted());
@@ -166,6 +179,11 @@ const AppContent: React.FC = () => {
     selectedPoem?.moodEffect ??
     "motes";
 
+  const newArrivalsCount = useMemo(() => {
+    if (seenIds.length === 0) return 0;
+    return poems.filter((p) => !seenIds.includes(p.id)).length;
+  }, [poems, seenIds]);
+
   const whisperCounts = useMemo(() => {
     const map: Record<string, number> = {};
     for (const w of whispers) {
@@ -192,23 +210,106 @@ const AppContent: React.FC = () => {
     void refreshBackendData();
   }, [refreshBackendData]);
 
-  // Deep-link & Sealed Gift parsing once poems & scene are ready
+  // First visit seeds seenIds cleanly
+  useEffect(() => {
+    if (poems.length > 0 && seenIds.length === 0) {
+      const ids = poems.map((p) => p.id);
+      setSeenIds(ids);
+      window.localStorage.setItem("unspoken-seen-ids-v1", JSON.stringify(ids));
+    }
+  }, [poems, seenIds.length]);
+
+  const handleMarkArrivalsSeen = useCallback(() => {
+    const ids = poems.map((p) => p.id);
+    setSeenIds(ids);
+    window.localStorage.setItem("unspoken-seen-ids-v1", JSON.stringify(ids));
+  }, [poems]);
+
+  // Clock & Live Sky / Weather Sync (Suggestion #2)
+  useEffect(() => {
+    if (!autoWeatherSync) {
+      setHourTint(null);
+      return;
+    }
+
+    const hour = new Date().getHours();
+    if (hour >= 5 && hour < 8) setHourTint("dawn");
+    else if (hour >= 8 && hour < 17) setHourTint("day");
+    else if (hour >= 17 && hour < 20) setHourTint("dusk");
+    else setHourTint("midnight");
+
+    if (typeof navigator !== "undefined" && "geolocation" in navigator) {
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          try {
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${pos.coords.latitude.toFixed(
+              2
+            )}&longitude=${pos.coords.longitude.toFixed(2)}&current_weather=true`;
+            const resp = await fetch(url);
+            if (!resp.ok) return;
+            const json = (await resp.json()) as {
+              current_weather?: { weathercode?: number };
+            };
+            const code = json?.current_weather?.weathercode ?? 0;
+            // Rain / drizzle / thunderstorm WMO codes >= 51
+            if (code >= 51) {
+              setMoodOverride("rain");
+            } else if (hour >= 5 && hour < 8) {
+              setMoodOverride("dawn");
+            } else {
+              setMoodOverride("motes");
+            }
+          } catch {
+            // graceful time-of-day fallback
+          }
+        },
+        () => {
+          if (hour >= 5 && hour < 8) setMoodOverride("dawn");
+        },
+        { timeout: 5000 }
+      );
+    }
+  }, [autoWeatherSync]);
+
+  // Deep-link, Sealed Gift & In-Site Quote Card URL parsing
   useEffect(() => {
     if (!isReady || poems.length === 0) return;
     const params = new URLSearchParams(window.location.search);
     const poemParam = params.get("poem");
     const giftTo = params.get("giftTo") ?? undefined;
     const giftMsg = params.get("giftMsg") ?? undefined;
+    const sealParam = (params.get("seal") as WaxSealColor | null) ?? undefined;
+    const quoteStanzaParam = params.get("quoteStanza");
+    const cardStyleParam = params.get("cardStyle") as
+      | "midnight"
+      | "ivory"
+      | null;
 
     if (poemParam) {
       const match = poems.find((p) => p.id === poemParam);
       if (match) {
-        if (giftTo || giftMsg) {
-          setIncomingGift({ poem: match, recipient: giftTo, message: giftMsg });
-        } else {
+        if (quoteStanzaParam !== null) {
           setSelectedPoem(match);
           sceneRef.current?.focusPoem(match.id);
+          setQuoteModal({
+            poem: match,
+            stanzaIdx: Math.max(0, Number(quoteStanzaParam) || 0),
+            cardStyle: cardStyleParam ?? "midnight",
+            seal: sealParam ?? "crimson",
+          });
+          return;
         }
+        if (giftTo || giftMsg || sealParam) {
+          setIncomingGift({
+            poem: match,
+            recipient: giftTo,
+            message: giftMsg,
+            sealColor: sealParam,
+          });
+          return;
+        }
+        setSelectedPoem(match);
+        sceneRef.current?.focusPoem(match.id);
         return;
       }
     }
@@ -390,6 +491,25 @@ const AppContent: React.FC = () => {
       }
     }
   }, []);
+
+  // Suggestion #12: Draw Tonight's Poem Oracle
+  const handleDrawOraclePoem = useCallback(() => {
+    if (poems.length === 0) return;
+    const hour = new Date().getHours();
+    const lateNight = hour >= 22 || hour < 5;
+    const pool = poems.filter((p) =>
+      lateNight
+        ? p.moodEffect === "motes" || p.moodEffect === "embers"
+        : true
+    );
+    const candidates = pool.length > 0 ? pool : poems;
+    const nonActive = candidates.filter((p) => p.id !== selectedPoem?.id);
+    const pickFrom = nonActive.length > 0 ? nonActive : candidates;
+    const chosen = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+    if (chosen) {
+      handleSelectPoem(chosen);
+    }
+  }, [poems, selectedPoem?.id, handleSelectPoem]);
 
   const handlePoemHover = useCallback(
     (poem: PoemItem | null, screenPos?: { x: number; y: number }) => {
@@ -587,6 +707,8 @@ const AppContent: React.FC = () => {
         theme={theme}
         moodEffect={activeMood}
         qualityTier={qualityTier}
+        activeWing={activeWing}
+        hourTint={hourTint}
         autoOrbit={autoOrbit}
         reducedMotion={prefersReducedMotion}
         onProgressChange={setProgress}
@@ -635,18 +757,21 @@ const AppContent: React.FC = () => {
         poems={poems}
         readIds={readIds}
         progress={progress}
+        activeWing={activeWing}
         selectedPoem={selectedPoem}
         hoveredPoem={hoveredPoem}
         hoveredArtifact={hoveredArtifact}
         reducedMotion={prefersReducedMotion}
         onExplorePoems={() => handleNavigate(0.6)}
+        onChangeWing={setActiveWing}
+        onDrawOraclePoem={handleDrawOraclePoem}
         onSelectPoem={handleSelectPoem}
         onOpenAnthology={() => setAnthologyOpen(true)}
         onGoToAbout={() => handleNavigate(0.94)}
         onOpenLegal={(kind) => setInfoModal(kind)}
       />
 
-      {/* 3D Poem & PDF Reader Drawer */}
+      {/* 3D Poem & PDF Reader Drawer (Strictly Protected In-Site Reader) */}
       <PoemReaderDrawer
         poem={selectedPoem}
         poems={poems}
@@ -675,7 +800,6 @@ const AppContent: React.FC = () => {
           setQuoteModal({ poem, stanzaIdx })
         }
         onOpenGiftModal={(poem) => setGiftModalPoem(poem)}
-        onPrintChapbook={(list) => setChapbookPrintPoems(list)}
         onLeaveWhisper={handleLeaveWhisper}
         onReact={(id, kind) => void handleReact(id, kind)}
       />
@@ -692,6 +816,7 @@ const AppContent: React.FC = () => {
         qualityTier={qualityTier}
         moodEffect={activeMood}
         candleWarmth={candleWarmth}
+        autoWeatherSync={autoWeatherSync}
         activeJourney={activeJourney}
         soundMuted={soundMuted}
         soundLevels={soundLevels}
@@ -699,9 +824,11 @@ const AppContent: React.FC = () => {
         onProgressScrub={handleNavigate}
         onSelectChapter={handleNavigate}
         onSelectPoem={handleSelectPoem}
+        onDrawOraclePoem={handleDrawOraclePoem}
         onToggleAutoOrbit={() => setAutoOrbit((prev) => !prev)}
         onResetCamera={handleResetView}
         onToggleTheme={toggleTheme}
+        onToggleAutoWeatherSync={() => setAutoWeatherSync((v) => !v)}
         onChangeQuality={setQualityTier}
         onChangeMood={setMoodOverride}
         onChangeCandleWarmth={setCandleWarmth}
@@ -728,6 +855,7 @@ const AppContent: React.FC = () => {
       <AnthologyDrawer
         open={anthologyOpen}
         poems={poems}
+        newArrivalsCount={newArrivalsCount}
         readIds={readIds}
         midnightReadIds={midnightReadIds}
         bookmarkedIds={bookmarkedIds}
@@ -739,7 +867,7 @@ const AppContent: React.FC = () => {
         onRemoveSavedStanza={handleRemoveSavedStanza}
         onStartJourney={handleStartJourney}
         onSubmitPrompt={handleSubmitPrompt}
-        onPrintChapbook={(list) => setChapbookPrintPoems(list)}
+        onMarkArrivalsSeen={handleMarkArrivalsSeen}
       />
 
       {/* Gift Sealed Poem Composer & Envelope Reveal */}
@@ -751,26 +879,25 @@ const AppContent: React.FC = () => {
         poem={incomingGift?.poem ?? null}
         recipient={incomingGift?.recipient}
         message={incomingGift?.message}
+        sealColor={incomingGift?.sealColor}
         onBreakSeal={() => {
           if (incomingGift) {
-            handleSelectPoem(incomingGift.poem);
+            const gifted = incomingGift.poem;
+            void incrementGiftOpen(gifted.id);
+            handleSelectPoem(gifted);
             setIncomingGift(null);
           }
         }}
         onDismiss={() => setIncomingGift(null)}
       />
 
-      {/* Shareable Quote Card Studio */}
+      {/* In-Site Quote Card Frame Showcase */}
       <QuoteCardModal
         poem={quoteModal?.poem ?? null}
         initialStanzaIndex={quoteModal?.stanzaIdx ?? 0}
+        initialStyle={quoteModal?.cardStyle}
+        initialSeal={quoteModal?.seal}
         onClose={() => setQuoteModal(null)}
-      />
-
-      {/* Printable A5 Chapbook PDF Overlay */}
-      <PrintChapbookOverlay
-        poems={chapbookPrintPoems}
-        onDone={() => setChapbookPrintPoems([])}
       />
 
       {/* Low-Power 2D Filmstrip Archive */}

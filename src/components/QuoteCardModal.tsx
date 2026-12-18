@@ -1,26 +1,50 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Copy, Download, X } from "lucide-react";
-import type { PoemItem } from "../data/poems";
+import { Check, Link2, Lock, X } from "lucide-react";
+import {
+  WAX_SEAL_COLORS,
+  type PoemItem,
+  type WaxSealColor,
+} from "../data/poems";
+
+type CardAspect = "4:5" | "1:1" | "9:16" | "9:19";
+
+const ASPECT_DIMS: Record<CardAspect, { label: string; w: number; h: number }> = {
+  "4:5": { label: "4:5 Editorial", w: 1080, h: 1350 },
+  "1:1": { label: "1:1 Square", w: 1080, h: 1080 },
+  "9:16": { label: "9:16 Story", w: 1080, h: 1920 },
+  "9:19": { label: "9:19 Wallpaper", w: 1080, h: 2280 },
+};
 
 interface QuoteCardModalProps {
   poem: PoemItem | null;
   initialStanzaIndex?: number;
+  initialStyle?: "midnight" | "ivory";
+  initialSeal?: WaxSealColor;
   onClose: () => void;
 }
 
 export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
   poem,
   initialStanzaIndex = 0,
+  initialStyle = "midnight",
+  initialSeal = "crimson",
   onClose,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [stanzaIdx, setStanzaIdx] = useState(initialStanzaIndex);
-  const [cardStyle, setCardStyle] = useState<"midnight" | "ivory">("midnight");
-  const [copied, setCopied] = useState(false);
+  const [cardStyle, setCardStyle] = useState<"midnight" | "ivory">(initialStyle);
+  const [aspect, setAspect] = useState<CardAspect>("4:5");
+  const [sealColor, setSealColor] = useState<WaxSealColor>(initialSeal);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   useEffect(() => {
     setStanzaIdx(initialStanzaIndex);
   }, [initialStanzaIndex, poem]);
+
+  useEffect(() => {
+    setCardStyle(initialStyle);
+    setSealColor(initialSeal);
+  }, [initialStyle, initialSeal]);
 
   useEffect(() => {
     if (!poem) return;
@@ -40,8 +64,7 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const w = 1080;
-    const h = 1350;
+    const { w, h } = ASPECT_DIMS[aspect];
     canvas.width = w;
     canvas.height = h;
 
@@ -51,6 +74,7 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
     const textMain = isDark ? "#F3E1D3" : "#1C1618";
     const textMuted = isDark ? "#CBB3AC" : "#625356";
     const accent = isDark ? "#DFA69E" : "#9A5B58";
+    const seal = WAX_SEAL_COLORS[sealColor];
 
     const grad = ctx.createLinearGradient(0, 0, w, h);
     grad.addColorStop(0, bg1);
@@ -58,7 +82,6 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // Outer & inner hairline frames
     ctx.strokeStyle = isDark
       ? "rgba(223,166,158,0.28)"
       : "rgba(154,91,88,0.28)";
@@ -66,38 +89,35 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
     ctx.strokeRect(56, 56, w - 112, h - 112);
     ctx.strokeRect(74, 74, w - 148, h - 148);
 
-    // 4-point star emblem at top
-    ctx.fillStyle = accent;
+    // Wax Seal Emblem
+    const emblemY = h > 1600 ? 220 : 164;
+    ctx.fillStyle = seal.hex;
     ctx.beginPath();
-    ctx.moveTo(w / 2, 142);
-    ctx.quadraticCurveTo(w / 2 + 4, 160, w / 2 + 22, 164);
-    ctx.quadraticCurveTo(w / 2 + 4, 168, w / 2, 186);
-    ctx.quadraticCurveTo(w / 2 - 4, 168, w / 2 - 22, 164);
-    ctx.quadraticCurveTo(w / 2 - 4, 160, w / 2, 142);
+    ctx.arc(w / 2, emblemY, 34, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = seal.border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
 
-    // Kicker
     ctx.textAlign = "center";
     ctx.fillStyle = accent;
     ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
     ctx.fillText(
       `${poem.number}  ·  ${poem.theme.toUpperCase()}`,
       w / 2,
-      242
+      emblemY + 78
     );
 
-    // Stanza lines centered vertically
     ctx.fillStyle = textMain;
-    ctx.font = 'italic 400 50px "Cormorant Garamond", Georgia, serif';
-    const lineHeight = 76;
+    ctx.font = 'italic 400 48px "Cormorant Garamond", Georgia, serif';
+    const lineHeight = 74;
     const totalHeight = activeLines.length * lineHeight;
-    const startY = Math.max(410, h / 2 - totalHeight / 2);
+    const startY = Math.max(emblemY + 180, h / 2 - totalHeight / 2);
 
     activeLines.forEach((line, idx) => {
       ctx.fillText(line, w / 2, startY + idx * lineHeight);
     });
 
-    // Divider
     const divY = startY + totalHeight + 70;
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.5;
@@ -106,7 +126,6 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
     ctx.lineTo(w / 2 + 70, divY);
     ctx.stroke();
 
-    // Title & Author Footer
     ctx.fillStyle = textMain;
     ctx.font = '500 34px "Cormorant Garamond", Georgia, serif';
     ctx.fillText(poem.title, w / 2, divY + 64);
@@ -114,49 +133,51 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
     ctx.fillStyle = textMuted;
     ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
     ctx.fillText("THE UNSPOKEN  ·  CALVIN SELASSIE", w / 2, h - 135);
-  }, [poem, stanzaIdx, cardStyle, activeLines]);
+  }, [poem, stanzaIdx, cardStyle, aspect, sealColor, activeLines]);
 
   if (!poem) return null;
 
-  const handleDownload = () => {
-    if (!canvasRef.current) return;
-    const url = canvasRef.current.toDataURL("image/png");
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `the-unspoken-${poem.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.png`;
-    a.click();
-  };
-
-  const handleCopy = async () => {
-    const text = `“${activeLines.join("\n")}”\n— ${poem.title}, The Unspoken (Calvin Selassie)`;
-    await navigator.clipboard.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+  const handleCopyInSiteLink = async () => {
+    const shareUrl = `${window.location.origin}/?poem=${encodeURIComponent(
+      poem.id
+    )}&quoteStanza=${stanzaIdx}&cardStyle=${cardStyle}&seal=${sealColor}#sanctuary`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // ignore
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 select-none"
       role="dialog"
       aria-modal="true"
-      aria-label="Export shareable quote card"
+      aria-label="In-site quote card showcase"
       onClick={onClose}
+      onContextMenu={(e) => e.preventDefault()}
     >
       <div
-        className="w-full max-w-2xl border p-5 sm:p-6 shadow-2xl bg-[#0F0A0C] border-[#DFA69E]/28 text-[#F3E1D3] light:bg-[#FBF7F2] light:border-[#8A5C5A]/28 light:text-[#1C1618] grid grid-cols-1 md:grid-cols-[260px_1fr] gap-6 items-center"
+        className="w-full max-w-3xl border p-5 sm:p-6 shadow-2xl bg-[#0F0A0C] border-[#DFA69E]/28 text-[#F3E1D3] light:bg-[#FBF7F2] light:border-[#8A5C5A]/28 light:text-[#1C1618] grid grid-cols-1 md:grid-cols-[260px_1fr] gap-6 items-center max-h-[92vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Canvas Preview */}
-        <div className="mx-auto w-[240px] sm:w-[260px] border border-[#DFA69E]/20 light:border-[#8A5C5A]/20">
-          <canvas ref={canvasRef} className="w-full h-auto block" />
+        {/* In-Site Canvas Frame Preview */}
+        <div className="mx-auto w-[220px] sm:w-[250px] border border-[#DFA69E]/20 light:border-[#8A5C5A]/20">
+          <canvas
+            ref={canvasRef}
+            onContextMenu={(e) => e.preventDefault()}
+            className="w-full h-auto block max-h-[420px] object-contain pointer-events-none select-none"
+          />
         </div>
 
         {/* Controls */}
-        <div className="space-y-5">
+        <div className="space-y-4">
           <div className="flex items-start justify-between gap-4">
             <div>
               <span className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58] block mb-1">
-                Quote Card Studio
+                In-Site Quote Frame
               </span>
               <h3 className="font-heading text-2xl font-normal">
                 {poem.title}
@@ -174,7 +195,7 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
 
           {/* Stanza selector */}
           <div>
-            <p className="font-sans text-xs tracking-wider uppercase text-[#CBB3AC] light:text-[#5D4F52] mb-2">
+            <p className="font-sans text-xs tracking-wider uppercase text-[#CBB3AC] light:text-[#5D4F52] mb-1.5">
               Select Stanza
             </p>
             <div className="flex flex-wrap gap-1.5">
@@ -183,7 +204,7 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
                   key={idx}
                   type="button"
                   onClick={() => setStanzaIdx(idx)}
-                  className={`px-3 py-1.5 text-xs font-sans tracking-wider uppercase border cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 text-xs font-sans tracking-wider uppercase border cursor-pointer transition-colors ${
                     stanzaIdx === idx
                       ? "bg-[#DFA69E] text-[#0E090B] border-[#DFA69E] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2] light:border-[#9A5B58]"
                       : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
@@ -195,58 +216,98 @@ export const QuoteCardModal: React.FC<QuoteCardModalProps> = ({
             </div>
           </div>
 
-          {/* Card Paper Theme */}
+          {/* Aspect Ratio Switcher */}
           <div>
-            <p className="font-sans text-xs tracking-wider uppercase text-[#CBB3AC] light:text-[#5D4F52] mb-2">
-              Card Edition
+            <p className="font-sans text-xs tracking-wider uppercase text-[#CBB3AC] light:text-[#5D4F52] mb-1.5">
+              Frame Proportions
             </p>
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setCardStyle("midnight")}
-                className={`px-3 py-1.5 text-xs font-sans tracking-wider uppercase border cursor-pointer ${
-                  cardStyle === "midnight"
-                    ? "bg-[#DFA69E] text-[#0E090B] border-[#DFA69E] font-semibold"
-                    : "border-[#DFA69E]/25 text-[#CBB3AC] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
-                }`}
-              >
-                Midnight Velvet
-              </button>
-              <button
-                type="button"
-                onClick={() => setCardStyle("ivory")}
-                className={`px-3 py-1.5 text-xs font-sans tracking-wider uppercase border cursor-pointer ${
-                  cardStyle === "ivory"
-                    ? "bg-[#DFA69E] text-[#0E090B] border-[#DFA69E] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
-                    : "border-[#DFA69E]/25 text-[#CBB3AC] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
-                }`}
-              >
-                Ivory Parchment
-              </button>
+            <div className="flex flex-wrap gap-1.5">
+              {(Object.keys(ASPECT_DIMS) as CardAspect[]).map((a) => (
+                <button
+                  key={a}
+                  type="button"
+                  onClick={() => setAspect(a)}
+                  className={`px-2.5 py-1 text-[11px] font-sans tracking-wider uppercase border cursor-pointer ${
+                    aspect === a
+                      ? "bg-[#DFA69E] text-[#0E090B] border-[#DFA69E] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                      : "border-[#DFA69E]/25 text-[#CBB3AC] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+                  }`}
+                >
+                  {ASPECT_DIMS[a].label}
+                </button>
+              ))}
             </div>
           </div>
 
-          <div className="flex flex-wrap gap-3 pt-2">
+          {/* Card Paper Theme & Wax Seal Color */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <p className="font-sans text-xs tracking-wider uppercase text-[#CBB3AC] light:text-[#5D4F52] mb-1.5">
+                Paper Surface
+              </p>
+              <div className="flex gap-1.5">
+                {(["midnight", "ivory"] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setCardStyle(st)}
+                    className={`px-2.5 py-1 text-xs font-sans uppercase border cursor-pointer ${
+                      cardStyle === st
+                        ? "bg-[#DFA69E] text-[#0E090B] border-[#DFA69E] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                        : "border-[#DFA69E]/25 text-[#CBB3AC] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <p className="font-sans text-xs tracking-wider uppercase text-[#CBB3AC] light:text-[#5D4F52] mb-1.5">
+                Wax Seal Stamp
+              </p>
+              <div className="flex items-center gap-2">
+                {(Object.keys(WAX_SEAL_COLORS) as WaxSealColor[]).map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setSealColor(c)}
+                    title={WAX_SEAL_COLORS[c].label}
+                    aria-label={WAX_SEAL_COLORS[c].label}
+                    className={`w-6 h-6 rounded-full border-2 cursor-pointer transition-transform ${
+                      sealColor === c ? "scale-110 ring-2 ring-[#DFA69E]" : "opacity-75"
+                    }`}
+                    style={{
+                      backgroundColor: WAX_SEAL_COLORS[c].hex,
+                      borderColor: WAX_SEAL_COLORS[c].border,
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="pt-2 space-y-2">
             <button
               type="button"
-              onClick={handleDownload}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-sans font-semibold tracking-wider uppercase bg-[#DFA69E] hover:bg-[#e8b9b1] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] cursor-pointer"
+              onClick={() => void handleCopyInSiteLink()}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-sans font-semibold tracking-wider uppercase bg-[#DFA69E] hover:bg-[#e8b9b1] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] cursor-pointer"
             >
-              <Download className="w-4 h-4" />
-              Download PNG
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleCopy()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-sans tracking-wider uppercase border border-[#DFA69E]/30 text-[#F3E1D3] hover:border-[#DFA69E] light:border-[#8A5C5A]/30 light:text-[#1C1618] cursor-pointer"
-            >
-              {copied ? (
-                <Check className="w-4 h-4 text-[#DFA69E]" />
+              {copiedLink ? (
+                <>
+                  <Check className="w-4 h-4" /> In-Site Quote Link Copied
+                </>
               ) : (
-                <Copy className="w-4 h-4" />
+                <>
+                  <Link2 className="w-4 h-4" /> Copy In-Site Quote Link
+                </>
               )}
-              {copied ? "Copied Verse" : "Copy Verse"}
             </button>
+            <p className="flex items-center gap-1.5 text-[11px] font-sans text-[#CBB3AC]/80 light:text-[#5D4F52]">
+              <Lock className="w-3 h-3 shrink-0" />
+              Poems remain protected inside The Unspoken—links open this exact quote card inside the website.
+            </p>
           </div>
         </div>
       </div>

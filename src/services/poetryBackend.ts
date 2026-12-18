@@ -49,6 +49,9 @@ interface PoemRow {
   translation_stanzas?: string[][] | null;
   publish_at?: string | null;
   view_count?: number | null;
+  feelings?: string[] | null;
+  next_poem_id?: string | null;
+  gift_opens?: number | null;
   written_date: string;
   stanzas: string[][];
   sort_order: number;
@@ -88,6 +91,9 @@ function rowToPoem(row: PoemRow): PoemItem {
     pdfUrl: row.pdf_url ?? undefined,
     coverImageUrl: row.cover_image_url ?? undefined,
     layoutStyle: row.layout_style ?? "free-verse",
+    feelings: Array.isArray(row.feelings) ? row.feelings : undefined,
+    nextPoemId: row.next_poem_id ?? undefined,
+    giftOpens: row.gift_opens ?? 0,
     translationLanguage: row.translation_language ?? undefined,
     translationTitle: row.translation_title ?? undefined,
     translationStanzas: Array.isArray(row.translation_stanzas)
@@ -126,6 +132,9 @@ function poemToRow(poem: PoemItem, includeExtended = true): Record<string, unkno
     pdf_url: poem.pdfUrl || null,
     cover_image_url: poem.coverImageUrl || null,
     layout_style: poem.layoutStyle || "free-verse",
+    feelings: poem.feelings ?? null,
+    next_poem_id: poem.nextPoemId || null,
+    gift_opens: poem.giftOpens ?? 0,
     translation_language: poem.translationLanguage || null,
     translation_title: poem.translationTitle || null,
     translation_stanzas: poem.translationStanzas ?? null,
@@ -393,6 +402,71 @@ export async function incrementPoemView(poemId: string): Promise<void> {
       // ignore if column not migrated yet
     }
   }
+}
+
+export async function incrementGiftOpen(poemId: string): Promise<number> {
+  const list = loadLocalPoems();
+  const target = list.find((p) => p.id === poemId);
+  const nextCount = (target?.giftOpens ?? 0) + 1;
+  if (target) {
+    saveLocalPoems(
+      list.map((p) => (p.id === poemId ? { ...p, giftOpens: nextCount } : p))
+    );
+  }
+  if (supabase) {
+    try {
+      await supabase
+        .from("poems")
+        .update({ gift_opens: nextCount })
+        .eq("id", poemId);
+    } catch {
+      // ignore if column not migrated yet
+    }
+  }
+  return nextCount;
+}
+
+export async function cacheVolumeOfflineInsideSite(
+  poemsToCache: PoemItem[]
+): Promise<{ cachedCount: number; storageType: "cache-api" | "browser-storage" }> {
+  saveLocalPoems(
+    (() => {
+      const existing = loadLocalPoems();
+      const map = new Map(existing.map((p) => [p.id, p]));
+      for (const p of poemsToCache) map.set(p.id, p);
+      return Array.from(map.values());
+    })()
+  );
+
+  let cachedPdfs = 0;
+  if (typeof window !== "undefined" && "caches" in window) {
+    try {
+      const cache = await window.caches.open("unspoken-sanctuary-offline");
+      for (const poem of poemsToCache) {
+        if (poem.pdfUrl && /^https?:\/\//i.test(poem.pdfUrl)) {
+          try {
+            const resp = await fetch(poem.pdfUrl);
+            if (resp.ok) {
+              await cache.put(poem.pdfUrl, resp);
+              cachedPdfs++;
+            }
+          } catch {
+            // Skip unreachable remote asset cleanly
+          }
+        }
+      }
+      return {
+        cachedCount: poemsToCache.length + cachedPdfs,
+        storageType: "cache-api",
+      };
+    } catch {
+      // fall through
+    }
+  }
+  return {
+    cachedCount: poemsToCache.length,
+    storageType: "browser-storage",
+  };
 }
 
 export async function fetchWhispers(poemId?: string): Promise<WhisperItem[]> {

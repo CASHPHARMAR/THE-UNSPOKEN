@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Lock, ZoomIn, ZoomOut } from "lucide-react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   destroyPdfDocument,
@@ -10,9 +10,14 @@ import {
 interface PdfPoemViewerProps {
   pdfUrl: string;
   title: string;
+  controlledPage?: number | null;
 }
 
-export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({ pdfUrl, title }) => {
+export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({
+  pdfUrl,
+  title,
+  controlledPage,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const docRef = useRef<PDFDocumentProxy | null>(null);
@@ -54,6 +59,17 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({ pdfUrl, title }) =
     };
   }, [pdfUrl]);
 
+  // Auto-turn PDF page in sync with Read Aloud recitation
+  useEffect(() => {
+    if (
+      typeof controlledPage === "number" &&
+      controlledPage >= 1 &&
+      controlledPage <= numPages
+    ) {
+      setPageNum(controlledPage);
+    }
+  }, [controlledPage, numPages]);
+
   useEffect(() => {
     const doc = docRef.current;
     const canvas = canvasRef.current;
@@ -72,7 +88,11 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({ pdfUrl, title }) =
   }, [pageNum, zoom, loading]);
 
   return (
-    <div className="flex flex-col h-full">
+    <div
+      className="flex flex-col h-full select-none"
+      onContextMenu={(e) => e.preventDefault()}
+      onCopy={(e) => e.preventDefault()}
+    >
       <div className="px-4 py-2 border-b border-[#DFA69E]/15 light:border-[#8A5C5A]/15 flex items-center justify-between gap-2 text-xs font-sans">
         <div className="flex items-center gap-1.5">
           <button
@@ -96,6 +116,12 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({ pdfUrl, title }) =
           >
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
+          <span
+            className="hidden sm:inline-flex items-center gap-1 ml-1 text-[10px] uppercase tracking-wider text-[#CBB3AC]/80 light:text-[#5D4F52]"
+            title="In-site manuscript — downloads disabled"
+          >
+            <Lock className="w-3 h-3" /> In-Site
+          </span>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -118,21 +144,13 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({ pdfUrl, title }) =
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
-          <a
-            href={pdfUrl}
-            download={`${title.toLowerCase().replace(/\s+/g, "-")}.pdf`}
-            className="p-1 border border-[#DFA69E]/25 light:border-[#8A5C5A]/25 text-[#DFA69E] light:text-[#9A5B58]"
-            title="Download PDF"
-            aria-label="Download PDF"
-          >
-            <Download className="w-3.5 h-3.5" />
-          </a>
         </div>
       </div>
 
       <div
         ref={containerRef}
         className="flex-1 overflow-auto p-3 flex justify-center items-start bg-black/25 light:bg-[#E7DDD1]/55"
+        aria-label={`${title} manuscript viewer`}
       >
         {loading && (
           <div className="py-12 text-xs font-sans tracking-wider uppercase text-[#CBB3AC] light:text-[#5D4F52]">
@@ -147,7 +165,8 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({ pdfUrl, title }) =
         {!loading && !error && (
           <canvas
             ref={canvasRef}
-            className="shadow-xl border border-[#DFA69E]/20 light:border-[#8A5C5A]/20 max-w-full"
+            onContextMenu={(e) => e.preventDefault()}
+            className="shadow-xl border border-[#DFA69E]/20 light:border-[#8A5C5A]/20 max-w-full pointer-events-none select-none"
           />
         )}
       </div>

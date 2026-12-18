@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from "react";
 import {
+  Bell,
   Bookmark,
   Check,
   Compass,
   Feather,
+  HardDrive,
+  Lock,
   Moon,
-  Printer,
   Search,
   Sparkles,
   X,
@@ -16,10 +18,12 @@ import {
   type PoemItem,
   type PromptItem,
 } from "../data/poems";
+import { cacheVolumeOfflineInsideSite } from "../services/poetryBackend";
 
 interface AnthologyDrawerProps {
   open: boolean;
   poems: PoemItem[];
+  newArrivalsCount: number;
   readIds: string[];
   midnightReadIds: string[];
   bookmarkedIds: string[];
@@ -31,12 +35,13 @@ interface AnthologyDrawerProps {
   onRemoveSavedStanza: (index: number) => void;
   onStartJourney: (journey: MoodJourney) => void;
   onSubmitPrompt: (text: string, alias: string) => Promise<void>;
-  onPrintChapbook: (poemsToPrint: PoemItem[]) => void;
+  onMarkArrivalsSeen: () => void;
 }
 
 export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
   open,
   poems,
+  newArrivalsCount,
   readIds,
   midnightReadIds,
   bookmarkedIds,
@@ -48,7 +53,7 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
   onRemoveSavedStanza,
   onStartJourney,
   onSubmitPrompt,
-  onPrintChapbook,
+  onMarkArrivalsSeen,
 }) => {
   const [query, setQuery] = useState("");
   const [themeFilter, setThemeFilter] = useState<string>("All");
@@ -58,6 +63,15 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
   const [promptInput, setPromptInput] = useState("");
   const [promptAlias, setPromptAlias] = useState("");
   const [submittingPrompt, setSubmittingPrompt] = useState(false);
+  const [cachingVolume, setCachingVolume] = useState<string | null>(null);
+  const [cachedVolumes, setCachedVolumes] = useState<Record<string, boolean>>({});
+  const [alertsEnabled, setAlertsEnabled] = useState(() => {
+    try {
+      return window.localStorage.getItem("unspoken-alerts-v1") === "1";
+    } catch {
+      return false;
+    }
+  });
 
   const themes = useMemo(() => {
     const unique = Array.from(new Set(poems.map((p) => p.theme)));
@@ -74,7 +88,8 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
         p.title.toLowerCase().includes(q) ||
         p.theme.toLowerCase().includes(q) ||
         p.volume.toLowerCase().includes(q) ||
-        p.number.toLowerCase().includes(q)
+        p.number.toLowerCase().includes(q) ||
+        (p.feelings ?? []).some((f) => f.toLowerCase().includes(q))
       );
     });
   }, [poems, query, themeFilter]);
@@ -113,6 +128,27 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
       .reduce((sum, p) => sum + (parseInt(p.time, 10) || 3), 0);
   }, [poems, readIds]);
 
+  const handleToggleAlerts = () => {
+    const next = !alertsEnabled;
+    setAlertsEnabled(next);
+    try {
+      window.localStorage.setItem("unspoken-alerts-v1", next ? "1" : "0");
+    } catch {
+      // ignore
+    }
+    onMarkArrivalsSeen();
+  };
+
+  const handleCacheVolumeOffline = async (volName: string, list: PoemItem[]) => {
+    setCachingVolume(volName);
+    try {
+      await cacheVolumeOfflineInsideSite(list);
+      setCachedVolumes((prev) => ({ ...prev, [volName]: true }));
+    } finally {
+      setCachingVolume(null);
+    }
+  };
+
   const handlePromptForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!promptInput.trim() || submittingPrompt) return;
@@ -149,14 +185,29 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
               Anthology Index
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 border border-[#DFA69E]/25 text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52] cursor-pointer"
-            aria-label="Close anthology index"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleToggleAlerts}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-sans uppercase tracking-wider border cursor-pointer ${
+                alertsEnabled
+                  ? "border-[#DFA69E] bg-[#DFA69E]/18 text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                  : "border-[#DFA69E]/25 text-[#CBB3AC] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+              }`}
+              title="In-site alerts when new poems arrive"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              {newArrivalsCount > 0 ? `${newArrivalsCount} New` : alertsEnabled ? "Alerts On" : "Alerts"}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 border border-[#DFA69E]/25 text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52] cursor-pointer"
+              aria-label="Close anthology index"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Mode Tabs */}
@@ -216,84 +267,92 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
               </div>
             </div>
 
-            {/* Volume Groups (Titles Only — taps fly into 3D PDF Reader) */}
+            {/* Volume Groups (Titles Only + In-Site Offline Cache — zero downloads/exports) */}
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6">
               {volumes.length === 0 ? (
                 <p className="text-sm text-[#CBB3AC] light:text-[#5D4F52] py-8 text-center">
                   No titles matched your filter.
                 </p>
               ) : (
-                volumes.map(([volName, list]) => (
-                  <section key={volName} className="space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
-                        {volName}
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => onPrintChapbook(list)}
-                        className="inline-flex items-center gap-1 text-[10px] font-sans uppercase tracking-wider text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] cursor-pointer"
-                        title="Print this volume as A5 PDF Chapbook"
-                      >
-                        <Printer className="w-3 h-3" />
-                        Print Volume
-                      </button>
-                    </div>
-                    <div className="divide-y divide-[#DFA69E]/12 light:divide-[#8A5C5A]/15 border-t border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/15">
-                      {list.map((poem) => {
-                        const isRead = readIds.includes(poem.id);
-                        const isBookmarked = bookmarkedIds.includes(poem.id);
-                        return (
-                          <button
-                            key={poem.id}
-                            type="button"
-                            onClick={() => {
-                              onSelectPoem(poem);
-                              onClose();
-                            }}
-                            className="w-full py-3.5 text-left group cursor-pointer flex items-center justify-between gap-3"
-                          >
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 text-xs text-[#CBB3AC] light:text-[#5D4F52]">
-                                <span className="text-[#DFA69E] light:text-[#9A5B58]">
-                                  {poem.number}
-                                </span>
-                                <span aria-hidden="true">&middot;</span>
-                                <span>{poem.theme}</span>
-                                <span aria-hidden="true">&middot;</span>
-                                <span>{poem.time}</span>
-                                {poem.pdfUrl && (
-                                  <>
-                                    <span aria-hidden="true">&middot;</span>
-                                    <span className="uppercase text-[10px] text-[#DFA69E] light:text-[#9A5B58]">
-                                      PDF
-                                    </span>
-                                  </>
+                volumes.map(([volName, list]) => {
+                  const isCached = Boolean(cachedVolumes[volName]);
+                  return (
+                    <section key={volName} className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                          {volName}
+                        </h3>
+                        <button
+                          type="button"
+                          disabled={cachingVolume === volName}
+                          onClick={() => void handleCacheVolumeOffline(volName, list)}
+                          className="inline-flex items-center gap-1 text-[10px] font-sans uppercase tracking-wider text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] cursor-pointer"
+                          title="Keep this volume cached inside the website for offline reading (never downloads files)"
+                        >
+                          <HardDrive className="w-3 h-3" />
+                          {cachingVolume === volName
+                            ? "Caching..."
+                            : isCached
+                              ? "Saved Offline Inside Site"
+                              : "Keep Offline In-Site"}
+                        </button>
+                      </div>
+                      <div className="divide-y divide-[#DFA69E]/12 light:divide-[#8A5C5A]/15 border-t border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/15">
+                        {list.map((poem) => {
+                          const isRead = readIds.includes(poem.id);
+                          const isBookmarked = bookmarkedIds.includes(poem.id);
+                          return (
+                            <button
+                              key={poem.id}
+                              type="button"
+                              onClick={() => {
+                                onSelectPoem(poem);
+                                onClose();
+                              }}
+                              className="w-full py-3.5 text-left group cursor-pointer flex items-center justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 text-xs text-[#CBB3AC] light:text-[#5D4F52]">
+                                  <span className="text-[#DFA69E] light:text-[#9A5B58]">
+                                    {poem.number}
+                                  </span>
+                                  <span aria-hidden="true">&middot;</span>
+                                  <span>{poem.theme}</span>
+                                  <span aria-hidden="true">&middot;</span>
+                                  <span>{poem.time}</span>
+                                  {poem.pdfUrl && (
+                                    <>
+                                      <span aria-hidden="true">&middot;</span>
+                                      <span className="uppercase text-[10px] text-[#DFA69E] light:text-[#9A5B58]">
+                                        PDF
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                                <p className="font-heading text-xl text-[#F3E1D3] group-hover:text-[#DFA69E] light:text-[#1C1618] light:group-hover:text-[#9A5B58] transition-colors mt-0.5 truncate">
+                                  {poem.title}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {isRead && (
+                                  <span
+                                    title="Read"
+                                    className="text-[#DFA69E] light:text-[#9A5B58]"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </span>
+                                )}
+                                {isBookmarked && (
+                                  <Bookmark className="w-3.5 h-3.5 fill-current text-[#DFA69E] light:text-[#9A5B58]" />
                                 )}
                               </div>
-                              <p className="font-heading text-xl text-[#F3E1D3] group-hover:text-[#DFA69E] light:text-[#1C1618] light:group-hover:text-[#9A5B58] transition-colors mt-0.5 truncate">
-                                {poem.title}
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              {isRead && (
-                                <span
-                                  title="Read"
-                                  className="text-[#DFA69E] light:text-[#9A5B58]"
-                                >
-                                  <Check className="w-3.5 h-3.5" />
-                                </span>
-                              )}
-                              {isBookmarked && (
-                                <Bookmark className="w-3.5 h-3.5 fill-current text-[#DFA69E] light:text-[#9A5B58]" />
-                              )}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })
               )}
             </div>
           </>
@@ -397,7 +456,7 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
         )}
 
         {tab === "saved" && (
-          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 select-none" onContextMenu={(e) => e.preventDefault()}>
             {/* Silent Hours Milestones */}
             <section className="p-4 border border-[#DFA69E]/22 light:border-[#8A5C5A]/22 space-y-3">
               <div className="flex items-center justify-between">
@@ -438,20 +497,9 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
                 <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
                   Bookmarked Poems
                 </h3>
-                {bookmarkedIds.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onPrintChapbook(
-                        poems.filter((p) => bookmarkedIds.includes(p.id))
-                      )
-                    }
-                    className="inline-flex items-center gap-1 text-[11px] font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58] hover:underline cursor-pointer"
-                  >
-                    <Printer className="w-3 h-3" />
-                    Print Bookmarks
-                  </button>
-                )}
+                <span className="inline-flex items-center gap-1 text-[10px] font-sans uppercase tracking-wider text-[#CBB3AC]/80 light:text-[#5D4F52]">
+                  <Lock className="w-3 h-3" /> In-Site Archive
+                </span>
               </div>
               {bookmarkedIds.length === 0 ? (
                 <p className="text-sm text-[#CBB3AC] light:text-[#5D4F52]">
@@ -485,7 +533,7 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
 
             <section className="space-y-3 pt-4 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15">
               <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
-                Saved Stanzas
+                Saved Stanzas (Inside Sanctuary)
               </h3>
               {savedStanzas.length === 0 ? (
                 <p className="text-sm text-[#CBB3AC] light:text-[#5D4F52]">

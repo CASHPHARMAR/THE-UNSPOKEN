@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   BarChart3,
   BookOpen,
   Calendar,
@@ -9,6 +11,8 @@ import {
   Database,
   Edit3,
   FileText,
+  GripVertical,
+  Languages,
   MessageSquare,
   Plus,
   Shield,
@@ -26,7 +30,11 @@ import type {
 } from "../../data/poems";
 import { extractPdfPoemData } from "../../lib/pdfTools";
 import { isSupabaseConfigured } from "../../lib/supabase";
-import { analyzePoemPdfWithKiloAI } from "../../services/kiloAi";
+import {
+  analyzePoemPdfWithKiloAI,
+  ocrScannedPoemImagesWithKiloAI,
+  translatePoemWithKiloAI,
+} from "../../services/kiloAi";
 import {
   seedStarterPoemsToSupabase,
   uploadMediaFile,
@@ -58,11 +66,19 @@ const ROMAN_NUMERALS = [
   "X",
   "XI",
   "XII",
+  "XIII",
+  "XIV",
+  "XV",
+  "XVI",
+  "XVII",
+  "XVIII",
+  "XIX",
+  "XX",
 ];
 
 function createBlankPoem(nextIndex: number): PoemItem {
   return {
-    id: `poem-${Date.now()}`,
+    id: `poem-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
     number: ROMAN_NUMERALS[nextIndex] || String(nextIndex + 1),
     volume: "Volume II · First Light",
     title: "",
@@ -71,6 +87,8 @@ function createBlankPoem(nextIndex: number): PoemItem {
     writtenDate: "December 2026",
     moodEffect: "motes",
     layoutStyle: "free-verse",
+    feelings: ["Quiet Hours"],
+    nextPoemId: "",
     excerpt: "",
     dedication: "",
     marginNote: "",
@@ -87,14 +105,14 @@ function createBlankPoem(nextIndex: number): PoemItem {
 }
 
 const PRODUCTION_HARDENING_SQL = `-- Run in Supabase SQL Editor when ready to restrict admin writes:
-drop policy if exists "Anon write poems" on public.poems;
+drop policy if exists "Anonymous console can manage poems" on public.poems;
 create policy "Admin write poems"
   on public.poems for all
   to authenticated
   using (auth.jwt() ->> 'email' = 'YOUR_ADMIN_EMAIL')
   with check (auth.jwt() ->> 'email' = 'YOUR_ADMIN_EMAIL');
 
-drop policy if exists "Anon delete whispers" on public.whispers;
+drop policy if exists "Anonymous console can delete whispers" on public.whispers;
 create policy "Admin delete whispers"
   on public.whispers for delete
   to authenticated
@@ -119,11 +137,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     createBlankPoem(poems.length)
   );
   const [stanzasText, setStanzasText] = useState("");
+  const [feelingsText, setFeelingsText] = useState("Quiet Hours");
   const [translationText, setTranslationText] = useState("");
   const [saving, setSaving] = useState(false);
+  const [translating, setTranslating] = useState(false);
   const [pdfBusyStage, setPdfBusyStage] = useState<
-    "extracting" | "analyzing" | null
+    "extracting" | "analyzing" | "ocr" | null
   >(null);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    filename: string;
+  } | null>(null);
+  const [draggedPoemId, setDraggedPoemId] = useState<string | null>(null);
   const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
@@ -131,7 +157,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const showToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 3500);
+    window.setTimeout(() => setToast(null), 3600);
   };
 
   const totalResonances = useMemo(() => {
@@ -168,6 +194,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const blank = createBlankPoem(poems.length);
     setEditingPoem(blank);
     setStanzasText("");
+    setFeelingsText("Quiet Hours");
     setTranslationText("");
     setAiStatusNote(null);
     setNavTab("compose");
@@ -176,6 +203,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const startEditPoem = (poem: PoemItem) => {
     setEditingPoem({ ...poem });
     setStanzasText(poem.stanzas.map((s) => s.join("\n")).join("\n\n"));
+    setFeelingsText((poem.feelings ?? []).join(", "));
     setTranslationText(
       poem.translationStanzas
         ? poem.translationStanzas.map((s) => s.join("\n")).join("\n\n")
@@ -192,6 +220,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     readTime?: string;
     pdfUrl?: string;
     pageCount?: number;
+    stanzaPageMap?: number[];
   }) => {
     setPdfBusyStage("analyzing");
     try {
@@ -206,6 +235,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const joined = resolvedStanzas.map((s) => s.join("\n")).join("\n\n");
 
       setStanzasText(joined);
+      setFeelingsText(ai.feelings.join(", "));
       setEditingPoem((prev) => ({
         ...prev,
         title: ai.title,
@@ -213,10 +243,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         volume: ai.volume,
         moodEffect: ai.moodEffect,
         layoutStyle: ai.layoutStyle,
+        feelings: ai.feelings,
         dedication: ai.dedication,
         excerpt: ai.excerpt,
         marginNote: ai.marginNote,
         stanzas: resolvedStanzas,
+        stanzaPageMap: params.stanzaPageMap ?? prev.stanzaPageMap,
         time: params.readTime ?? prev.time,
         pdfUrl: params.pdfUrl ?? prev.pdfUrl,
       }));
@@ -240,46 +272,200 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processSinglePdf = async (
+    file: File,
+    indexOffset: number,
+    autoSave: boolean
+  ) => {
     setPdfBusyStage("extracting");
-    setAiStatusNote(null);
-    try {
-      const [extracted, uploaded] = await Promise.all([
-        extractPdfPoemData(file),
-        uploadMediaFile(file, "pdfs"),
-      ]);
+    const [extracted, uploaded] = await Promise.all([
+      extractPdfPoemData(file),
+      uploadMediaFile(file, "pdfs"),
+    ]);
 
-      setEditingPoem((prev) => ({
-        ...prev,
-        title: extracted.titleSuggestion,
-        time: extracted.readTime,
-        pdfUrl: uploaded.url,
-      }));
+    if (!extracted.rawText.trim() && extracted.ocrPageImages?.length) {
+      setPdfBusyStage("ocr");
+      const ocrResult = await ocrScannedPoemImagesWithKiloAI({
+        images: extracted.ocrPageImages,
+        titleSuggestion: extracted.titleSuggestion,
+      });
 
-      if (!extracted.rawText.trim()) {
+      if (ocrResult) {
+        const resolvedStanzas = ocrResult.stanzas?.length
+          ? ocrResult.stanzas
+          : [[ocrResult.title]];
+        const item: PoemItem = {
+          ...createBlankPoem(poems.length + indexOffset),
+          title: ocrResult.title,
+          theme: ocrResult.theme,
+          volume: ocrResult.volume,
+          moodEffect: ocrResult.moodEffect,
+          layoutStyle: ocrResult.layoutStyle,
+          feelings: ocrResult.feelings,
+          dedication: ocrResult.dedication,
+          excerpt: ocrResult.excerpt,
+          marginNote: ocrResult.marginNote,
+          stanzas: resolvedStanzas,
+          stanzaPageMap: extracted.stanzaPageMap,
+          time: extracted.readTime,
+          pdfUrl: uploaded.url,
+        };
+        if (autoSave) {
+          await onSavePoem(item);
+        } else {
+          setEditingPoem((prev) => ({
+            ...prev,
+            ...item,
+            id: prev.id || item.id,
+            number: prev.number || item.number,
+            sortOrder: prev.sortOrder ?? item.sortOrder,
+          }));
+          setStanzasText(resolvedStanzas.map((s) => s.join("\n")).join("\n\n"));
+          setFeelingsText(ocrResult.feelings.join(", "));
+          setAiStatusNote(
+            `Scanned PDF transcribed via Kilo Vision (${ocrResult.modelUsed}). Review and click Push to Sanctuary.`
+          );
+          showToast("Scanned PDF transcribed with Vision AI.");
+        }
         setPdfBusyStage(null);
-        setAiStatusNote(
-          "PDF attached, though no selectable text was found inside it (it may be an image scan). Paste poem lines below for Read Aloud & AI fill."
-        );
-        showToast("PDF attached (scanned image PDF detected).");
         return;
       }
 
-      await runAiFill({
+      if (!autoSave) {
+        setEditingPoem((prev) => ({
+          ...prev,
+          title: extracted.titleSuggestion,
+          time: extracted.readTime,
+          pdfUrl: uploaded.url,
+          stanzaPageMap: extracted.stanzaPageMap,
+        }));
+        setAiStatusNote(
+          "Scanned image PDF attached. Vision OCR is currently busy — readers can view the scanned PDF directly, and you can optionally type verses below for Read Aloud."
+        );
+        showToast("Scanned PDF attached cleanly.");
+      } else {
+        await onSavePoem({
+          ...createBlankPoem(poems.length + indexOffset),
+          title: extracted.titleSuggestion,
+          time: extracted.readTime,
+          pdfUrl: uploaded.url,
+          stanzaPageMap: extracted.stanzaPageMap,
+          stanzas: [[extracted.titleSuggestion]],
+          excerpt: extracted.titleSuggestion,
+        });
+      }
+      setPdfBusyStage(null);
+      return;
+    }
+
+    if (autoSave) {
+      setPdfBusyStage("analyzing");
+      const ai = await analyzePoemPdfWithKiloAI({
         rawText: extracted.rawText,
         titleSuggestion: extracted.titleSuggestion,
         fallbackStanzas: extracted.stanzas,
-        readTime: extracted.readTime,
-        pdfUrl: uploaded.url,
-        pageCount: extracted.pageCount,
       });
+      const resolvedStanzas = ai.stanzas?.length ? ai.stanzas : extracted.stanzas;
+      await onSavePoem({
+        ...createBlankPoem(poems.length + indexOffset),
+        title: ai.title,
+        theme: ai.theme,
+        volume: ai.volume,
+        moodEffect: ai.moodEffect,
+        layoutStyle: ai.layoutStyle,
+        feelings: ai.feelings,
+        dedication: ai.dedication,
+        excerpt: ai.excerpt,
+        marginNote: ai.marginNote,
+        stanzas: resolvedStanzas,
+        stanzaPageMap: extracted.stanzaPageMap,
+        time: extracted.readTime,
+        pdfUrl: uploaded.url,
+      });
+      setPdfBusyStage(null);
+      return;
+    }
+
+    setEditingPoem((prev) => ({
+      ...prev,
+      title: extracted.titleSuggestion,
+      time: extracted.readTime,
+      pdfUrl: uploaded.url,
+      stanzaPageMap: extracted.stanzaPageMap,
+    }));
+
+    await runAiFill({
+      rawText: extracted.rawText,
+      titleSuggestion: extracted.titleSuggestion,
+      fallbackStanzas: extracted.stanzas,
+      readTime: extracted.readTime,
+      pdfUrl: uploaded.url,
+      pageCount: extracted.pageCount,
+      stanzaPageMap: extracted.stanzaPageMap,
+    });
+  };
+
+  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length === 0) return;
+    setAiStatusNote(null);
+
+    try {
+      if (files.length === 1) {
+        await processSinglePdf(files[0], 0, false);
+      } else {
+        // Suggestion #6: Batch Multi-PDF Queue -> AI extracts & pushes all poems automatically
+        for (let i = 0; i < files.length; i++) {
+          setBatchProgress({
+            current: i + 1,
+            total: files.length,
+            filename: files[i].name,
+          });
+          await processSinglePdf(files[i], i, true);
+        }
+        setBatchProgress(null);
+        showToast(`Published ${files.length} PDF poems directly to Sanctuary.`);
+        setNavTab("library");
+      }
     } catch (err) {
       setPdfBusyStage(null);
+      setBatchProgress(null);
       showToast(err instanceof Error ? err.message : "Could not read PDF");
     } finally {
       e.target.value = "";
+    }
+  };
+
+  const handleOneClickTranslate = async () => {
+    const targetLang = editingPoem.translationLanguage?.trim() || "French";
+    const parsed = parseStanzas(stanzasText);
+    if (!parsed.length) {
+      showToast("Add or upload poem text before translating.");
+      return;
+    }
+    setTranslating(true);
+    try {
+      const res = await translatePoemWithKiloAI({
+        title: editingPoem.title || "Untitled",
+        stanzas: parsed,
+        targetLanguage: targetLang,
+      });
+      if (!res) {
+        showToast("Translation service busy — try again in a moment.");
+        return;
+      }
+      setEditingPoem((prev) => ({
+        ...prev,
+        translationLanguage: targetLang,
+        translationTitle: res.translatedTitle,
+        translationStanzas: res.translatedStanzas,
+      }));
+      setTranslationText(
+        res.translatedStanzas.map((s) => s.join("\n")).join("\n\n")
+      );
+      showToast(`Translated to ${targetLang} via ${res.modelUsed}.`);
+    } finally {
+      setTranslating(false);
     }
   };
 
@@ -298,11 +484,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         parsed.length > 0 ? parsed : [[editingPoem.title.trim()]];
       const parsedTranslation = parseStanzas(translationText);
       const firstLine = finalStanzas[0]?.[0] || editingPoem.title;
+      const feelings = feelingsText
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       const payload: PoemItem = {
         ...editingPoem,
         title: editingPoem.title.trim(),
         excerpt: editingPoem.excerpt.trim() || firstLine,
         stanzas: finalStanzas,
+        feelings: feelings.length > 0 ? feelings : [editingPoem.theme],
+        nextPoemId: editingPoem.nextPoemId || undefined,
         translationStanzas:
           parsedTranslation.length > 0 ? parsedTranslation : undefined,
         time: editingPoem.time.trim() || estimateReadTime(stanzasText),
@@ -321,6 +514,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     } finally {
       setSaving(false);
     }
+  };
+
+  const reorderPoems = async (fromIndex: number, toIndex: number) => {
+    if (toIndex < 0 || toIndex >= poems.length || fromIndex === toIndex) return;
+    const reordered = [...poems];
+    const [moved] = reordered.splice(fromIndex, 1);
+    reordered.splice(toIndex, 0, moved);
+
+    for (let i = 0; i < reordered.length; i++) {
+      const updated: PoemItem = {
+        ...reordered[i],
+        sortOrder: i + 1,
+      };
+      await onSavePoem(updated);
+    }
+    showToast("Updated 3D pedestal sequence.");
   };
 
   const handleBulkJsonUpload = async (
@@ -348,18 +557,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showToast("Invalid JSON format.");
     }
     e.target.value = "";
-  };
-
-  const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(poems, null, 2)], {
-      type: "application/json",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "anthology-export.json";
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const handleSeedSupabase = async () => {
@@ -394,7 +591,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-[#111217] text-[#ccccdc] font-sans flex flex-col overflow-hidden">
-      {/* Top Grafana Breadcrumb Bar */}
+      {/* Top Breadcrumb Bar */}
       <header className="h-14 px-4 sm:px-6 bg-[#181b1f] border-b border-[#2c3235] flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-6 h-6 rounded-sm bg-[#FF9830]/15 border border-[#FF9830]/40 flex items-center justify-center shrink-0">
@@ -531,9 +728,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {navTab === "library" && (
               <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm">
                 <div className="px-5 py-3.5 border-b border-[#2c3235] flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-sm font-semibold text-white">
-                    Anthology Folios
-                  </h2>
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">
+                      Anthology Folios (Drag or use arrows to reorder 3D gallery)
+                    </h2>
+                  </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#22252b] hover:bg-[#2c3235] border border-[#2c3235] text-[#ccccdc] rounded-sm cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
@@ -547,18 +746,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </label>
                     <button
                       type="button"
-                      onClick={handleExportJson}
-                      className="px-3 py-1.5 text-xs bg-[#22252b] hover:bg-[#2c3235] border border-[#2c3235] text-[#ccccdc] rounded-sm cursor-pointer"
-                    >
-                      Export JSON
-                    </button>
-                    <button
-                      type="button"
                       onClick={startNewPoem}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#3871dc] hover:bg-[#4980e8] text-white rounded-sm cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Upload PDF / Poem
+                      Upload PDF(s)
                     </button>
                   </div>
                 </div>
@@ -567,6 +759,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-[#2c3235] text-[#8e95a2] bg-[#14161a]">
                       <tr>
+                        <th className="py-2.5 px-3 font-medium w-10">Order</th>
                         <th className="py-2.5 px-4 font-medium">No.</th>
                         <th className="py-2.5 px-4 font-medium">Title</th>
                         <th className="py-2.5 px-4 font-medium">Format</th>
@@ -580,8 +773,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#2c3235]">
-                      {poems.map((p) => (
-                        <tr key={p.id} className="hover:bg-[#22252b]/60">
+                      {poems.map((p, idx) => (
+                        <tr
+                          key={p.id}
+                          draggable
+                          onDragStart={() => setDraggedPoemId(p.id)}
+                          onDragOver={(e) => e.preventDefault()}
+                          onDrop={() => {
+                            if (!draggedPoemId) return;
+                            const from = poems.findIndex((x) => x.id === draggedPoemId);
+                            setDraggedPoemId(null);
+                            if (from !== -1) void reorderPoems(from, idx);
+                          }}
+                          className="hover:bg-[#22252b]/60"
+                        >
+                          <td className="py-3 px-3 text-[#6e7681]">
+                            <div className="flex items-center gap-1">
+                              <GripVertical className="w-3.5 h-3.5 cursor-grab" />
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => void reorderPoems(idx, idx - 1)}
+                                className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+                                title="Move earlier"
+                              >
+                                <ArrowUp className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === poems.length - 1}
+                                onClick={() => void reorderPoems(idx, idx + 1)}
+                                className="p-0.5 hover:text-white disabled:opacity-30 cursor-pointer"
+                                title="Move later"
+                              >
+                                <ArrowDown className="w-3 h-3" />
+                              </button>
+                            </div>
+                          </td>
                           <td className="py-3 px-4 font-mono text-[#FF9830]">
                             {p.number}
                           </td>
@@ -647,10 +875,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <h2 className="text-base font-semibold text-white">
                         {poems.some((p) => p.id === editingPoem.id)
                           ? `Editing "${editingPoem.title}"`
-                          : "Upload Poem PDF (AI Auto-Fill)"}
+                          : "Upload Poem PDF(s) — AI Auto-Fill & Batch Queue"}
                       </h2>
                       <p className="text-xs text-[#8e95a2] mt-0.5">
-                        Just upload your poem PDF — AI reads the full manuscript, fills every field automatically, and prepares the 3-voice Read Aloud track.
+                        Select 1 PDF to review/edit before pushing, or select multiple PDFs at once to auto-fill and publish them as a batch.
                       </p>
                     </div>
                     <button
@@ -662,7 +890,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
                   </div>
 
-                  {/* Single Streamlined PDF Dropzone */}
+                  {/* Single or Batch PDF Dropzone */}
                   <div className="mb-5 space-y-3">
                     <label className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 border border-dashed border-[#3871dc]/70 hover:border-[#3871dc] bg-[#111217] rounded-sm cursor-pointer transition-colors">
                       <div className="flex items-center gap-3">
@@ -671,28 +899,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
                         <div>
                           <div className="text-sm font-medium text-white">
-                            {pdfBusyStage === "extracting"
-                              ? "Reading PDF pages..."
-                              : pdfBusyStage === "analyzing"
-                                ? "AI is analyzing the whole poem & filling fields..."
-                                : editingPoem.pdfUrl
-                                  ? "PDF Uploaded — Click to replace PDF"
-                                  : "Upload Poem PDF (Only file needed)"}
+                            {batchProgress
+                              ? `Batch Processing ${batchProgress.current}/${batchProgress.total}: ${batchProgress.filename}`
+                              : pdfBusyStage === "extracting"
+                                ? "Reading PDF pages..."
+                                : pdfBusyStage === "ocr"
+                                  ? "Running Vision OCR on scanned manuscript..."
+                                  : pdfBusyStage === "analyzing"
+                                    ? "AI is analyzing the whole poem & filling fields..."
+                                    : editingPoem.pdfUrl
+                                      ? "PDF Uploaded — Click to replace or batch-import"
+                                      : "Upload 1 or Multiple Poem PDFs"}
                           </div>
                           <div className="text-xs text-[#8e95a2]">
                             {editingPoem.pdfUrl
-                              ? "Original PDF manuscript ready for 3D viewer + 3 Read Aloud voices"
-                              : "Supports single or multi-page poem PDFs · No audio or cover upload required"}
+                              ? "Original PDF manuscript ready inside the sanctuary + 3 Read Aloud voices"
+                              : "Supports single, multi-page, and scanned poem PDFs · No audio or cover upload required"}
                           </div>
                         </div>
                       </div>
                       <span className="px-3 py-1.5 text-xs font-medium bg-[#3871dc] text-white rounded-sm shrink-0">
-                        {pdfBusyStage ? "Working..." : "Choose PDF"}
+                        {pdfBusyStage || batchProgress ? "Working..." : "Choose PDF(s)"}
                       </span>
                       <input
                         type="file"
+                        multiple
                         accept="application/pdf,.pdf"
-                        disabled={pdfBusyStage !== null}
+                        disabled={pdfBusyStage !== null || batchProgress !== null}
                         onChange={(e) => void handlePdfUpload(e)}
                         className="hidden"
                       />
@@ -860,10 +1093,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
                         <label className="block text-xs text-[#9fa7b3] mb-1">
-                          Volume Name
+                          Volume Chamber Wing
                         </label>
                         <input
                           type="text"
@@ -879,21 +1112,58 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                       <div>
                         <label className="block text-xs text-[#9fa7b3] mb-1">
-                          Dedication Line
+                          Feeling Motifs (comma-separated)
                         </label>
                         <input
                           type="text"
-                          value={editingPoem.dedication}
-                          onChange={(e) =>
-                            setEditingPoem({
-                              ...editingPoem,
-                              dedication: e.target.value,
-                            })
-                          }
-                          placeholder="For the quiet hours before dawn"
+                          value={feelingsText}
+                          onChange={(e) => setFeelingsText(e.target.value)}
+                          placeholder="3 AM, Closure, Yearning"
                           className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white"
                         />
                       </div>
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Continue To Sequel (Optional)
+                        </label>
+                        <select
+                          value={editingPoem.nextPoemId || ""}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              nextPoemId: e.target.value,
+                            })
+                          }
+                          className="w-full h-9 px-2.5 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                        >
+                          <option value="">None (Standalone)</option>
+                          {poems
+                            .filter((p) => p.id !== editingPoem.id)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.number}. {p.title}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-[#9fa7b3] mb-1">
+                        Dedication Line
+                      </label>
+                      <input
+                        type="text"
+                        value={editingPoem.dedication}
+                        onChange={(e) =>
+                          setEditingPoem({
+                            ...editingPoem,
+                            dedication: e.target.value,
+                          })
+                        }
+                        placeholder="For the quiet hours before dawn"
+                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                      />
                     </div>
 
                     <div>
@@ -909,13 +1179,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       />
                     </div>
 
-                    {/* Optional Bilingual Translation */}
+                    {/* Optional Bilingual Translation with One-Click Kilo AI Translate */}
                     <details className="border border-[#2c3235] bg-[#111217] rounded-sm p-3">
                       <summary className="text-xs font-medium text-[#9fa7b3] cursor-pointer">
-                        Optional Bilingual Translation
+                        Bilingual Translation &amp; One-Click AI Translate
                       </summary>
                       <div className="mt-3 space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                           <input
                             type="text"
                             value={editingPoem.translationLanguage || ""}
@@ -925,7 +1195,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 translationLanguage: e.target.value,
                               })
                             }
-                            placeholder="Language (e.g. French)"
+                            placeholder="Language (e.g. French, Spanish)"
                             className="h-8 px-2.5 text-xs bg-[#181b1f] border border-[#2c3235] rounded-sm text-white"
                           />
                           <input
@@ -940,6 +1210,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             placeholder="Translated title"
                             className="h-8 px-2.5 text-xs bg-[#181b1f] border border-[#2c3235] rounded-sm text-white"
                           />
+                          <button
+                            type="button"
+                            disabled={translating || !stanzasText.trim()}
+                            onClick={() => void handleOneClickTranslate()}
+                            className="h-8 px-3 text-xs font-medium bg-[#3871dc] hover:bg-[#4980e8] text-white rounded-sm cursor-pointer disabled:opacity-45 inline-flex items-center justify-center gap-1.5"
+                          >
+                            <Languages className="w-3.5 h-3.5" />
+                            {translating ? "Translating..." : "Translate with AI"}
+                          </button>
                         </div>
                         <textarea
                           rows={4}
@@ -1020,7 +1299,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       )}
                       {editingPoem.pdfUrl && (
                         <div className="p-3 border border-[#DFA69E]/25 text-xs text-[#DFA69E]">
-                          PDF Manuscript attached &mdash; Readers choose &ldquo;Read Yourself (PDF)&rdquo; or &ldquo;Read Aloud&rdquo;.
+                          PDF Manuscript attached &mdash; Readers choose &ldquo;Read Yourself (PDF)&rdquo; or &ldquo;Read Aloud&rdquo; (strictly view-only inside site).
                         </div>
                       )}
                       {previewStanzas.map((st, sIdx) => (
@@ -1052,7 +1331,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     Poem Engagement Telemetry
                   </h2>
                   <p className="text-xs text-[#8e95a2] mt-0.5">
-                    Opens and emotional resonances across all published pieces.
+                    Opens, gift unsealings, and emotional resonances across all published pieces.
                   </p>
                 </div>
 
@@ -1078,7 +1357,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {p.number}. {p.title}
                           </span>
                           <span className="font-mono text-[#8e95a2]">
-                            {views} opens &middot; {totalRes} resonances
+                            {views} opens &middot; {totalRes} resonances &middot; {p.giftOpens ?? 0} gifts
                           </span>
                         </div>
                         <div className="space-y-1">
@@ -1222,9 +1501,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <code className="font-mono text-[#FF9830]">
                       supabase/schema.sql
                     </code>{" "}
-                    in your Supabase SQL Editor to add PDF/translation columns, the{" "}
-                    <code className="font-mono text-[#FF9830]">prompts</code> table,
-                    and the{" "}
+                    in your Supabase SQL Editor to add feelings, sequel chain, gift counter, PDF/translation columns, and the{" "}
                     <code className="font-mono text-[#FF9830]">poems-media</code>{" "}
                     Storage bucket.
                   </p>

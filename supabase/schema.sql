@@ -24,6 +24,9 @@ create table if not exists public.poems (
   translation_stanzas jsonb,
   publish_at timestamptz,
   view_count integer not null default 0,
+  feelings jsonb,
+  next_poem_id text,
+  gift_opens integer not null default 0,
   written_date text not null default '2025',
   stanzas jsonb not null default '[]'::jsonb,
   sort_order integer not null default 0,
@@ -41,6 +44,9 @@ alter table public.poems add column if not exists translation_title text;
 alter table public.poems add column if not exists translation_stanzas jsonb;
 alter table public.poems add column if not exists publish_at timestamptz;
 alter table public.poems add column if not exists view_count integer not null default 0;
+alter table public.poems add column if not exists feelings jsonb;
+alter table public.poems add column if not exists next_poem_id text;
+alter table public.poems add column if not exists gift_opens integer not null default 0;
 
 -- 2. Reader Whispers (Sanctuary Guestbook & Reflections)
 create table if not exists public.whispers (

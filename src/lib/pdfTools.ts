@@ -8,8 +8,10 @@ export interface ExtractedPdfResult {
   titleSuggestion: string;
   pageCount: number;
   stanzas: string[][];
+  stanzaPageMap: number[];
   rawText: string;
   readTime: string;
+  ocrPageImages?: string[];
 }
 
 export async function loadPdfDocument(source: string | ArrayBuffer | Uint8Array): Promise<PDFDocumentProxy> {
@@ -20,6 +22,29 @@ export async function loadPdfDocument(source: string | ArrayBuffer | Uint8Array)
   const data = source instanceof Uint8Array ? source : new Uint8Array(source);
   const task = pdfjsLib.getDocument({ data });
   return await task.promise;
+}
+
+async function renderPageToJpegDataUrl(
+  doc: PDFDocumentProxy,
+  pageNumber: number
+): Promise<string | null> {
+  try {
+    const page = await doc.getPage(pageNumber);
+    const unscaled = page.getViewport({ scale: 1 });
+    const scale = Math.min(2, 1100 / Math.max(1, unscaled.width));
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(viewport.width);
+    canvas.height = Math.floor(viewport.height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, canvas, viewport }).promise;
+    return canvas.toDataURL("image/jpeg", 0.86);
+  } catch {
+    return null;
+  }
 }
 
 export async function extractPdfPoemData(
@@ -39,12 +64,11 @@ export async function extractPdfPoemData(
   }
 
   const pageTexts: string[] = [];
-  const allLines: string[] = [];
+  const allTaggedLines: Array<{ line: string; page: number }> = [];
 
   for (let p = 1; p <= doc.numPages; p++) {
     const page = await doc.getPage(p);
     const content = await page.getTextContent();
-    // Group text items by approximate Y coordinate so poem line breaks stay intact
     const items = content.items as Array<{
       str?: string;
       transform?: number[];
@@ -65,7 +89,6 @@ export async function extractPdfPoemData(
         } else {
           pageLines.push("");
         }
-        // Larger vertical gap indicates a stanza break
         if (Math.abs(y - lastY) > 22 && pageLines[pageLines.length - 1] !== "") {
           pageLines.push("");
         }
@@ -84,24 +107,36 @@ export async function extractPdfPoemData(
     }
 
     pageTexts.push(pageLines.join("\n"));
-    allLines.push(...pageLines, "");
+    for (const line of pageLines) {
+      allTaggedLines.push({ line, page: p });
+    }
+    allTaggedLines.push({ line: "", page: p });
   }
 
-  // Build clean stanzas split on blank lines
   const stanzas: string[][] = [];
+  const stanzaPageMap: number[] = [];
   let bucket: string[] = [];
-  for (const line of allLines) {
-    const clean = line.trim();
+  let bucketPage = 1;
+
+  for (const entry of allTaggedLines) {
+    const clean = entry.line.trim();
     if (!clean) {
       if (bucket.length > 0) {
         stanzas.push(bucket);
+        stanzaPageMap.push(bucketPage);
         bucket = [];
       }
     } else {
+      if (bucket.length === 0) {
+        bucketPage = entry.page;
+      }
       bucket.push(clean);
     }
   }
-  if (bucket.length > 0) stanzas.push(bucket);
+  if (bucket.length > 0) {
+    stanzas.push(bucket);
+    stanzaPageMap.push(bucketPage);
+  }
 
   const firstLine = stanzas[0]?.[0] || "";
   const titleSuggestion = fileNameTitle || firstLine.slice(0, 60) || "Untitled Poem";
@@ -109,12 +144,28 @@ export async function extractPdfPoemData(
   const wordCount = rawText.split(/\s+/).filter(Boolean).length;
   const mins = Math.max(1, Math.round(wordCount / 45));
 
+  // If scanned image PDF has no selectable text, capture first 2 pages as JPEGs for vision OCR
+  let ocrPageImages: string[] | undefined;
+  if (!rawText) {
+    const captured: string[] = [];
+    const maxPages = Math.min(2, doc.numPages);
+    for (let p = 1; p <= maxPages; p++) {
+      const img = await renderPageToJpegDataUrl(doc, p);
+      if (img) captured.push(img);
+    }
+    if (captured.length > 0) {
+      ocrPageImages = captured;
+    }
+  }
+
   const result: ExtractedPdfResult = {
     titleSuggestion,
     pageCount: doc.numPages,
     stanzas: stanzas.length > 0 ? stanzas : [[titleSuggestion]],
+    stanzaPageMap: stanzaPageMap.length > 0 ? stanzaPageMap : [1],
     rawText,
     readTime: `${mins} min`,
+    ocrPageImages,
   };
 
   await destroyPdfDocument(doc);
