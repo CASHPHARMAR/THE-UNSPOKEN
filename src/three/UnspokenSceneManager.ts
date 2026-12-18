@@ -28,9 +28,9 @@ export interface SceneCallbacks {
     screenPos?: { x: number; y: number }
   ) => void;
   onStudyArtifactSelect?: (artifactId: StudyArtifact["id"]) => void;
-  onCandleCycle?: (warmth: number) => void;
+  onCandleCycle?: (warmth: number, previousWarmth: number) => void;
   onHeroBookFlip?: () => void;
-  onSpatialPanChange?: (pan: number) => void;
+  onSpatialBalanceChange?: (pan: number, nearAlcoveWeight: number) => void;
   onContextLostChange: (lost: boolean) => void;
   onReady: () => void;
 }
@@ -115,10 +115,12 @@ export class UnspokenSceneManager {
   private hoveredPoemId: string | null = null;
   private hoveredArtifactId: StudyArtifact["id"] | "candle" | null = null;
   private candleWarmth = 1.0;
+  private presenceCount = 3;
   private whisperCounts: Record<string, number> = {};
   private draggingHeroBook = false;
   private heroDragStartX = 0;
   private lastSpatialPan = 0;
+  private lastNearAlcove = 0.5;
   private userControlling = false;
   private manualCameraHold = false;
   private lastRaycastTime = 0;
@@ -327,7 +329,11 @@ export class UnspokenSceneManager {
   }
 
   public setCandleWarmth(warmth: number) {
-    this.candleWarmth = THREE.MathUtils.clamp(warmth, 0.15, 1.0);
+    this.candleWarmth = THREE.MathUtils.clamp(warmth, 0.06, 1.0);
+  }
+
+  public setPresenceCount(count: number) {
+    this.presenceCount = Math.max(0, Math.min(12, count));
   }
 
   public setTheme(theme: "dark" | "light") {
@@ -542,9 +548,10 @@ export class UnspokenSceneManager {
       this.callbacks.onPoemSelect(hit.folio.poem);
     } else if (hit?.type === "study") {
       if (hit.artifactId === "candle") {
+        const prev = this.candleWarmth;
         this.candleWarmth =
-          this.candleWarmth > 0.8 ? 0.55 : this.candleWarmth > 0.4 ? 0.22 : 1.0;
-        this.callbacks.onCandleCycle?.(this.candleWarmth);
+          prev > 0.8 ? 0.5 : prev > 0.2 ? 0.06 : 1.0;
+        this.callbacks.onCandleCycle?.(this.candleWarmth, prev);
       } else {
         this.callbacks.onStudyArtifactSelect?.(hit.artifactId);
       }
@@ -755,11 +762,16 @@ export class UnspokenSceneManager {
         );
       }
 
-      // Update spatial audio panning gently based on camera X offset
+      // Update spatial audio panning + rain/hearth distance balance based on camera position
       const nextPan = THREE.MathUtils.clamp(-this.camera.position.x * 0.08, -0.65, 0.65);
-      if (Math.abs(nextPan - this.lastSpatialPan) > 0.04) {
+      const nearAlcove = THREE.MathUtils.clamp((-this.camera.position.z - 1) / 10, 0, 1);
+      if (
+        Math.abs(nextPan - this.lastSpatialPan) > 0.04 ||
+        Math.abs(nearAlcove - this.lastNearAlcove) > 0.06
+      ) {
         this.lastSpatialPan = nextPan;
-        this.callbacks.onSpatialPanChange?.(nextPan);
+        this.lastNearAlcove = nearAlcove;
+        this.callbacks.onSpatialBalanceChange?.(nextPan, nearAlcove);
       }
 
       if (this.reducedMotion) {
@@ -785,7 +797,12 @@ export class UnspokenSceneManager {
       );
 
       if (!this.reducedMotion) {
-        this.sanctuary.update(elapsed, this.moodEffect, this.candleWarmth);
+        this.sanctuary.update(
+          elapsed,
+          this.moodEffect,
+          this.candleWarmth,
+          this.presenceCount
+        );
       }
 
       for (const f of this.folios) {

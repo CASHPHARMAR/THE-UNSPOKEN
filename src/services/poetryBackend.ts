@@ -2,17 +2,21 @@ import {
   INITIAL_PROMPTS,
   INITIAL_WHISPERS,
   POEMS,
+  type ListenerNoteItem,
   type MoodEffect,
   type PoemItem,
   type PoemLayoutStyle,
   type PoemResonanceCounts,
   type PromptItem,
+  type SpineFinishId,
+  type VoicePlaybackStats,
   type WhisperItem,
 } from "../data/poems";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 
 const POEMS_KEY = "unspoken-poems-v1";
 const WHISPERS_KEY = "unspoken-whispers-v1";
+const LISTENER_NOTES_KEY = "unspoken-listener-notes-v1";
 const PROMPTS_KEY = "unspoken-prompts-v1";
 const RESONANCE_KEY = "unspoken-resonances-v1";
 const ADMIN_SESSION_KEY = "unspoken-admin-session-v1";
@@ -48,6 +52,12 @@ interface PoemRow {
   translation_title?: string | null;
   translation_stanzas?: string[][] | null;
   publish_at?: string | null;
+  preview_secret?: string | null;
+  spine_finish?: SpineFinishId | null;
+  voice_stats?: VoicePlaybackStats | null;
+  top_highlighted_line?: string | null;
+  pacing_notes?: string | null;
+  est_read_aloud_sec?: number | null;
   view_count?: number | null;
   feelings?: string[] | null;
   next_poem_id?: string | null;
@@ -64,6 +74,15 @@ interface WhisperRow {
   author_name: string;
   message: string;
   resonance_tag: string;
+  created_at: string;
+}
+
+interface ListenerNoteRow {
+  id: string;
+  poem_id: string;
+  author_name: string;
+  voice_used: string;
+  note: string;
   created_at: string;
 }
 
@@ -91,6 +110,7 @@ function rowToPoem(row: PoemRow): PoemItem {
     pdfUrl: row.pdf_url ?? undefined,
     coverImageUrl: row.cover_image_url ?? undefined,
     layoutStyle: row.layout_style ?? "free-verse",
+    spineFinish: row.spine_finish ?? "obsidian",
     feelings: Array.isArray(row.feelings) ? row.feelings : undefined,
     nextPoemId: row.next_poem_id ?? undefined,
     giftOpens: row.gift_opens ?? 0,
@@ -100,7 +120,12 @@ function rowToPoem(row: PoemRow): PoemItem {
       ? row.translation_stanzas
       : undefined,
     publishAt: row.publish_at ?? undefined,
+    previewSecret: row.preview_secret ?? undefined,
     viewCount: row.view_count ?? 0,
+    voiceStats: row.voice_stats ?? undefined,
+    topHighlightedLine: row.top_highlighted_line ?? undefined,
+    pacingNotes: row.pacing_notes ?? undefined,
+    estReadAloudSec: row.est_read_aloud_sec ?? undefined,
     writtenDate: row.written_date || "2026",
     stanzas: Array.isArray(row.stanzas) ? row.stanzas : [],
     sortOrder: row.sort_order ?? 0,
@@ -132,6 +157,7 @@ function poemToRow(poem: PoemItem, includeExtended = true): Record<string, unkno
     pdf_url: poem.pdfUrl || null,
     cover_image_url: poem.coverImageUrl || null,
     layout_style: poem.layoutStyle || "free-verse",
+    spine_finish: poem.spineFinish || "obsidian",
     feelings: poem.feelings ?? null,
     next_poem_id: poem.nextPoemId || null,
     gift_opens: poem.giftOpens ?? 0,
@@ -139,6 +165,11 @@ function poemToRow(poem: PoemItem, includeExtended = true): Record<string, unkno
     translation_title: poem.translationTitle || null,
     translation_stanzas: poem.translationStanzas ?? null,
     publish_at: poem.publishAt || null,
+    preview_secret: poem.previewSecret || null,
+    voice_stats: poem.voiceStats ?? null,
+    top_highlighted_line: poem.topHighlightedLine || null,
+    pacing_notes: poem.pacingNotes || null,
+    est_read_aloud_sec: poem.estReadAloudSec ?? null,
     view_count: poem.viewCount ?? 0,
   };
 }
@@ -424,6 +455,179 @@ export async function incrementGiftOpen(poemId: string): Promise<number> {
     }
   }
   return nextCount;
+}
+
+export async function recordVoicePlayback(
+  poemId: string,
+  voiceKey: keyof VoicePlaybackStats
+): Promise<VoicePlaybackStats> {
+  const list = loadLocalPoems();
+  const target = list.find((p) => p.id === poemId);
+  const current: VoicePlaybackStats = target?.voiceStats ?? {
+    whisper: 0,
+    baritone: 0,
+    storyteller: 0,
+  };
+  const nextStats: VoicePlaybackStats = {
+    ...current,
+    [voiceKey]: (current[voiceKey] ?? 0) + 1,
+  };
+  if (target) {
+    saveLocalPoems(
+      list.map((p) => (p.id === poemId ? { ...p, voiceStats: nextStats } : p))
+    );
+  }
+  if (supabase) {
+    try {
+      await supabase
+        .from("poems")
+        .update({ voice_stats: nextStats })
+        .eq("id", poemId);
+    } catch {
+      // ignore if column not migrated yet
+    }
+  }
+  return nextStats;
+}
+
+export async function recordTopHighlightStat(
+  poemId: string,
+  line: string
+): Promise<void> {
+  const cleanLine = line.trim().slice(0, 140);
+  if (!cleanLine) return;
+  const list = loadLocalPoems();
+  const target = list.find((p) => p.id === poemId);
+  if (target) {
+    saveLocalPoems(
+      list.map((p) =>
+        p.id === poemId ? { ...p, topHighlightedLine: cleanLine } : p
+      )
+    );
+  }
+  if (supabase) {
+    try {
+      await supabase
+        .from("poems")
+        .update({ top_highlighted_line: cleanLine })
+        .eq("id", poemId);
+    } catch {
+      // ignore if column not migrated yet
+    }
+  }
+}
+
+function loadLocalListenerNotes(): ListenerNoteItem[] {
+  try {
+    const raw = window.localStorage.getItem(LISTENER_NOTES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as ListenerNoteItem[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalListenerNotes(notes: ListenerNoteItem[]) {
+  window.localStorage.setItem(LISTENER_NOTES_KEY, JSON.stringify(notes));
+}
+
+export async function fetchListenerNotes(
+  poemId?: string
+): Promise<ListenerNoteItem[]> {
+  if (supabase) {
+    try {
+      let query = supabase
+        .from("poem_listener_notes")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (poemId) {
+        query = query.eq("poem_id", poemId);
+      }
+      const { data, error } = await query;
+      if (!error && data) {
+        return (data as ListenerNoteRow[]).map((r) => ({
+          id: r.id,
+          poemId: r.poem_id,
+          authorName: r.author_name,
+          voiceUsed: r.voice_used,
+          note: r.note,
+          createdAt: r.created_at,
+        }));
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  const all = loadLocalListenerNotes();
+  return poemId ? all.filter((n) => n.poemId === poemId) : all;
+}
+
+export async function addListenerNote(
+  input: Omit<ListenerNoteItem, "id" | "createdAt">
+): Promise<ListenerNoteItem> {
+  const created: ListenerNoteItem = {
+    ...input,
+    id: `ln-${Date.now()}`,
+    createdAt: new Date().toISOString(),
+  };
+  saveLocalListenerNotes([created, ...loadLocalListenerNotes()]);
+
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from("poem_listener_notes")
+        .insert({
+          poem_id: input.poemId,
+          author_name: input.authorName,
+          voice_used: input.voiceUsed,
+          note: input.note,
+        })
+        .select()
+        .single();
+      if (data) {
+        const row = data as ListenerNoteRow;
+        return {
+          id: row.id,
+          poemId: row.poem_id,
+          authorName: row.author_name,
+          voiceUsed: row.voice_used,
+          note: row.note,
+          createdAt: row.created_at,
+        };
+      }
+    } catch {
+      // persisted locally
+    }
+  }
+  return created;
+}
+
+export async function deleteListenerNote(
+  noteId: string
+): Promise<SyncMutationResult<ListenerNoteItem[]>> {
+  const next = loadLocalListenerNotes().filter((n) => n.id !== noteId);
+  saveLocalListenerNotes(next);
+  if (supabase) {
+    try {
+      const { error } = await supabase
+        .from("poem_listener_notes")
+        .delete()
+        .eq("id", noteId);
+      if (error) {
+        return { items: next, cloudSynced: false, error: error.message };
+      }
+      return { items: next, cloudSynced: true };
+    } catch (err) {
+      return {
+        items: next,
+        cloudSynced: false,
+        error: err instanceof Error ? err.message : "Cloud delete failed",
+      };
+    }
+  }
+  return { items: next, cloudSynced: false };
 }
 
 export async function cacheVolumeOfflineInsideSite(

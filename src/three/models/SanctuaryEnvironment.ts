@@ -13,7 +13,12 @@ export interface SanctuaryEnvironmentHandle {
   studyProxies: THREE.Mesh[];
   starProxies: THREE.Mesh[];
   setStarsForPoems: (poems: PoemItem[]) => void;
-  update: (elapsed: number, mood: MoodEffect, candleWarmth?: number) => void;
+  update: (
+    elapsed: number,
+    mood: MoodEffect,
+    candleWarmth?: number,
+    presenceCount?: number
+  ) => void;
   dispose: () => void;
 }
 
@@ -176,6 +181,35 @@ export function createSanctuaryEnvironment(
   roseRim.position.set(0, 8.35, 0.04);
   glassGroup.add(roseRim);
 
+  // 3c. Animated Rain-on-Glass & Frost Droplet Streaks along Gothic Lancets
+  const windowDropCount = 26;
+  const windowDropGeo = new THREE.CylinderGeometry(0.008, 0.005, 0.28, 5);
+  geometries.push(windowDropGeo);
+  const windowDropMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#d9e4f5"),
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  localMaterials.push(windowDropMat);
+  const windowDropsMesh = new THREE.InstancedMesh(
+    windowDropGeo,
+    windowDropMat,
+    windowDropCount
+  );
+  windowDropsMesh.frustumCulled = false;
+  windowDropsMesh.visible = false;
+  const windowDropSeeds = Array.from({ length: windowDropCount }, (_, i) => {
+    const lancetCenter = i % 3 === 0 ? -1.75 : i % 3 === 1 ? 0 : 1.75;
+    return {
+      x: lancetCenter + (Math.random() - 0.5) * 1.15,
+      yOffset: Math.random() * 5.6,
+      speed: 0.45 + Math.random() * 0.55,
+      scale: 0.7 + Math.random() * 0.6,
+    };
+  });
+  glassGroup.add(windowDropsMesh);
+
   // 4. Author's Writing Desk & Interactive Colophon Objects (Act III at z = -11.4)
   const deskGroup = new THREE.Group();
   const deskPos = new THREE.Vector3(0, 0, -11.4);
@@ -324,6 +358,22 @@ export function createSanctuaryEnvironment(
   flameMesh.position.set(1.18, 1.4, -0.42);
   deskGroup.add(flameMesh);
 
+  // Subtle curling smoke wisps shown when the candle is snuffed
+  const smokeCount = 12;
+  const smokeGeo = new THREE.SphereGeometry(0.025, 6, 6);
+  geometries.push(smokeGeo);
+  const smokeMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#b5a7aa"),
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
+  localMaterials.push(smokeMat);
+  const smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, smokeCount);
+  smokeMesh.frustumCulled = false;
+  smokeMesh.visible = false;
+  deskGroup.add(smokeMesh);
+
   // Brass Wax Seal Stamp prop on the Study Desk
   const stampBaseGeo = new THREE.CylinderGeometry(0.065, 0.075, 0.032, 16);
   const stampHandleGeo = new THREE.CylinderGeometry(0.024, 0.038, 0.14, 14);
@@ -362,11 +412,20 @@ export function createSanctuaryEnvironment(
   addStudyProxy("waxSeal", [0.42, 0.42, 0.42], [-0.98, 1.2, -0.34]);
   addStudyProxy("candle", [0.42, 0.55, 0.42], [1.18, 1.32, -0.42]);
 
-  // 4b. Overhead Starfield Vault (clickable constellation stars mapped to poems)
+  // 4b. Overhead Starfield Vault + Constellation Sequel Threads
   const starGroup = new THREE.Group();
   group.add(starGroup);
   const starProxies: THREE.Mesh[] = [];
   const starMeshes: THREE.Mesh[] = [];
+  let starLinkLines: THREE.LineSegments | null = null;
+  let starLinkGeo: THREE.BufferGeometry | null = null;
+  const starLinkMat = new THREE.LineBasicMaterial({
+    color: new THREE.Color("#e6c38d"),
+    transparent: true,
+    opacity: 0.42,
+  });
+  localMaterials.push(starLinkMat);
+
   const starGeo = new THREE.OctahedronGeometry(0.095, 0);
   const starHitGeo = new THREE.SphereGeometry(0.36, 8, 8);
   geometries.push(starGeo, starHitGeo);
@@ -380,8 +439,16 @@ export function createSanctuaryEnvironment(
   const setStarsForPoems = (poems: PoemItem[]) => {
     for (const m of starMeshes) starGroup.remove(m);
     for (const p of starProxies) starGroup.remove(p);
+    if (starLinkLines) {
+      starGroup.remove(starLinkLines);
+      starLinkGeo?.dispose();
+      starLinkLines = null;
+      starLinkGeo = null;
+    }
     starMeshes.length = 0;
     starProxies.length = 0;
+
+    const starPosMap = new Map<string, THREE.Vector3>();
 
     poems.forEach((poem, idx) => {
       const t = poems.length === 1 ? 0.5 : idx / (poems.length - 1);
@@ -391,21 +458,68 @@ export function createSanctuaryEnvironment(
       const sx = Math.sin(angle) * radius;
       const sy = 5.6 + Math.cos(t * Math.PI) * 1.3 + (idx % 2) * 0.45;
       const sz = -2.2 - Math.cos(angle) * radius * 0.78;
+      const pos = new THREE.Vector3(sx, sy, sz);
+      starPosMap.set(poem.id, pos);
 
       const star = new THREE.Mesh(starGeo, starMat);
-      star.position.set(sx, sy, sz);
+      star.position.copy(pos);
       starGroup.add(star);
       starMeshes.push(star);
 
       const hit = new THREE.Mesh(starHitGeo, proxyMat);
-      hit.position.set(sx, sy, sz);
+      hit.position.copy(pos);
       hit.layers.set(1);
       hit.userData.poemId = poem.id;
       hit.userData.isStar = true;
       starGroup.add(hit);
       starProxies.push(hit);
     });
+
+    // Draw luminous gold constellation threads between sequel-linked poems
+    const linkPoints: number[] = [];
+    for (const poem of poems) {
+      if (!poem.nextPoemId) continue;
+      const a = starPosMap.get(poem.id);
+      const b = starPosMap.get(poem.nextPoemId);
+      if (a && b) {
+        linkPoints.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      }
+    }
+    if (linkPoints.length > 0) {
+      starLinkGeo = new THREE.BufferGeometry();
+      starLinkGeo.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(linkPoints, 3)
+      );
+      starLinkLines = new THREE.LineSegments(starLinkGeo, starLinkMat);
+      starGroup.add(starLinkLines);
+    }
   };
+
+  // 4c. Anonymous "Silent Presence" Lantern Embers (fellow quiet visitors)
+  const presenceCap = 12;
+  const presenceGeo = new THREE.OctahedronGeometry(0.055, 0);
+  geometries.push(presenceGeo);
+  const presenceMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#f6c58b"),
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+  localMaterials.push(presenceMat);
+  const presenceMesh = new THREE.InstancedMesh(
+    presenceGeo,
+    presenceMat,
+    presenceCap
+  );
+  presenceMesh.frustumCulled = false;
+  const presenceSeeds = Array.from({ length: presenceCap }, (_, i) => ({
+    angle: (i / presenceCap) * Math.PI * 2,
+    radius: 2.3 + (i % 3) * 0.55,
+    height: 1.55 + (i % 4) * 0.25,
+    speed: 0.22 + (i % 3) * 0.08,
+  }));
+  group.add(presenceMesh);
 
   // 5. Instanced Floating Dust / Ember / Dawn Motes (160 particles, zero GC)
   const dustCount = 160;
@@ -531,16 +645,38 @@ export function createSanctuaryEnvironment(
 
   let rainAlpha = 0;
 
-  const update = (elapsed: number, mood: MoodEffect, candleWarmth = 1) => {
+  const update = (
+    elapsed: number,
+    mood: MoodEffect,
+    candleWarmth = 1,
+    presenceCount = 3
+  ) => {
     const emberLift = mood === "embers" ? 0.55 : mood === "dawn" ? 0.35 : 0;
+    const isSnuffed = candleWarmth <= 0.12;
     flameMesh.scale.set(
       0.85 + candleWarmth * 0.25,
       (0.75 + candleWarmth * 0.45) * (0.94 + Math.sin(elapsed * 9.3) * 0.08),
       0.85 + candleWarmth * 0.25
     );
-    flameMesh.visible = candleWarmth > 0.08;
+    flameMesh.visible = !isSnuffed;
 
-    // Stained-glass alcove glow reacts to mood & candle warmth
+    smokeMesh.visible = isSnuffed;
+    if (isSnuffed) {
+      for (let i = 0; i < smokeCount; i++) {
+        const cycle = ((elapsed * 0.55 + i / smokeCount) % 1);
+        dummy.position.set(
+          1.18 + Math.sin(elapsed * 2.2 + i) * (0.04 + cycle * 0.08),
+          1.39 + cycle * 0.65,
+          -0.42 + Math.cos(elapsed * 1.9 + i) * 0.03
+        );
+        dummy.scale.setScalar((1 - cycle * 0.65) * 0.9);
+        dummy.updateMatrix();
+        smokeMesh.setMatrixAt(i, dummy.matrix);
+      }
+      smokeMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Stained-glass alcove glow + animated rain droplets on the lancet panes
     stainedGlassMat.emissiveIntensity =
       (mood === "dawn" ? 0.75 : mood === "rain" ? 0.3 : 0.48) *
       (0.55 + candleWarmth * 0.45);
@@ -553,6 +689,43 @@ export function createSanctuaryEnvironment(
             ? "#c87b6f"
             : "#b4797c"
     );
+
+    const showDrops = mood === "rain" || mood === "dawn";
+    windowDropsMesh.visible = showDrops;
+    if (showDrops) {
+      windowDropMat.opacity = mood === "rain" ? 0.46 : 0.22;
+      for (let i = 0; i < windowDropCount; i++) {
+        const s = windowDropSeeds[i];
+        const y = 7.2 - ((s.yOffset + elapsed * s.speed) % 5.8);
+        dummy.position.set(s.x, y, 0.06);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.setScalar(s.scale);
+        dummy.updateMatrix();
+        windowDropsMesh.setMatrixAt(i, dummy.matrix);
+      }
+      windowDropsMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    // Silent Presence Embers hovering softly around the central dais
+    const activePresence = Math.min(presenceCap, Math.max(0, presenceCount));
+    for (let i = 0; i < presenceCap; i++) {
+      if (i < activePresence) {
+        const s = presenceSeeds[i];
+        const ang = s.angle + elapsed * s.speed * 0.35;
+        dummy.position.set(
+          Math.cos(ang) * s.radius,
+          s.height + Math.sin(elapsed * 1.3 + i) * 0.22,
+          Math.sin(ang) * s.radius * 0.78 - 1.5
+        );
+        dummy.rotation.set(elapsed * 0.6, elapsed * 0.8, 0);
+        dummy.scale.setScalar(0.85 + Math.sin(elapsed * 2 + i) * 0.25);
+      } else {
+        dummy.scale.setScalar(0);
+      }
+      dummy.updateMatrix();
+      presenceMesh.setMatrixAt(i, dummy.matrix);
+    }
+    presenceMesh.instanceMatrix.needsUpdate = true;
 
     // Gentle twinkle across overhead starfield vault
     for (let i = 0; i < starMeshes.length; i++) {
@@ -617,7 +790,7 @@ export function createSanctuaryEnvironment(
     driftMesh.instanceMatrix.needsUpdate = true;
   };
 
-  update(0, "motes");
+  update(0, "motes", 1, 3);
   driftMesh.computeBoundingSphere();
 
   const deskFocusPosition = new THREE.Vector3(0, 1.35, -11.4);
@@ -625,6 +798,7 @@ export function createSanctuaryEnvironment(
 
   const dispose = () => {
     geometries.forEach((g) => g.dispose());
+    starLinkGeo?.dispose();
     localMaterials.forEach((m) => m.dispose());
     localTextures.forEach((t) => t.dispose());
   };

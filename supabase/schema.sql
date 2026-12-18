@@ -23,6 +23,12 @@ create table if not exists public.poems (
   translation_title text,
   translation_stanzas jsonb,
   publish_at timestamptz,
+  preview_secret text,
+  spine_finish text not null default 'obsidian',
+  voice_stats jsonb,
+  top_highlighted_line text,
+  pacing_notes text,
+  est_read_aloud_sec integer,
   view_count integer not null default 0,
   feelings jsonb,
   next_poem_id text,
@@ -43,6 +49,12 @@ alter table public.poems add column if not exists translation_language text;
 alter table public.poems add column if not exists translation_title text;
 alter table public.poems add column if not exists translation_stanzas jsonb;
 alter table public.poems add column if not exists publish_at timestamptz;
+alter table public.poems add column if not exists preview_secret text;
+alter table public.poems add column if not exists spine_finish text not null default 'obsidian';
+alter table public.poems add column if not exists voice_stats jsonb;
+alter table public.poems add column if not exists top_highlighted_line text;
+alter table public.poems add column if not exists pacing_notes text;
+alter table public.poems add column if not exists est_read_aloud_sec integer;
 alter table public.poems add column if not exists view_count integer not null default 0;
 alter table public.poems add column if not exists feelings jsonb;
 alter table public.poems add column if not exists next_poem_id text;
@@ -55,6 +67,16 @@ create table if not exists public.whispers (
   author_name text not null default 'Anonymous Reader',
   message text not null,
   resonance_tag text not null default 'This stayed with me',
+  created_at timestamptz not null default now()
+);
+
+-- 2b. Post-Listen Reader Notes & Reflections
+create table if not exists public.poem_listener_notes (
+  id uuid primary key default gen_random_uuid(),
+  poem_id text not null references public.poems(id) on delete cascade,
+  author_name text not null default 'Anonymous Listener',
+  voice_used text not null default 'Midnight Whisper',
+  note text not null,
   created_at timestamptz not null default now()
 );
 
@@ -79,6 +101,7 @@ create table if not exists public.prompts (
 -- Enable Row Level Security
 alter table public.poems enable row level security;
 alter table public.whispers enable row level security;
+alter table public.poem_listener_notes enable row level security;
 alter table public.poem_resonances enable row level security;
 alter table public.prompts enable row level security;
 
@@ -97,6 +120,16 @@ drop policy if exists "Public can leave whispers" on public.whispers;
 create policy "Public can leave whispers"
   on public.whispers for insert
   with check (char_length(message) > 0 and char_length(message) <= 240);
+
+drop policy if exists "Public can read listener notes" on public.poem_listener_notes;
+create policy "Public can read listener notes"
+  on public.poem_listener_notes for select
+  using (true);
+
+drop policy if exists "Public can leave listener notes" on public.poem_listener_notes;
+create policy "Public can leave listener notes"
+  on public.poem_listener_notes for insert
+  with check (char_length(note) > 0 and char_length(note) <= 320);
 
 drop policy if exists "Public can read resonances" on public.poem_resonances;
 create policy "Public can read resonances"
@@ -119,9 +152,7 @@ create policy "Public can submit prompts"
   on public.prompts for insert
   with check (char_length(prompt_text) > 0 and char_length(prompt_text) <= 220);
 
--- Admin Policies (Temporarily open to anon + authenticated for anonymous /zxc console)
--- When locking down security later, drop these and restrict `to authenticated` with your admin email:
---   using (auth.jwt() ->> 'email' = 'your-admin-email@example.com')
+-- Admin Policies (Temporarily open to anon + authenticated for direct-link /zxc console)
 drop policy if exists "Authenticated admins can manage poems" on public.poems;
 drop policy if exists "Anonymous console can manage poems" on public.poems;
 create policy "Anonymous console can manage poems"
@@ -134,6 +165,12 @@ drop policy if exists "Authenticated admins can delete whispers" on public.whisp
 drop policy if exists "Anonymous console can delete whispers" on public.whispers;
 create policy "Anonymous console can delete whispers"
   on public.whispers for delete
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Anonymous console can delete listener notes" on public.poem_listener_notes;
+create policy "Anonymous console can delete listener notes"
+  on public.poem_listener_notes for delete
   to anon, authenticated
   using (true);
 

@@ -1,19 +1,25 @@
 import React, { useMemo, useState } from "react";
 import {
+  Award,
   Bell,
   Bookmark,
   Check,
   Compass,
+  Copy,
   Feather,
   HardDrive,
+  ListPlus,
   Lock,
   Moon,
   Search,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
 import {
+  KEEPSAKE_BADGES,
   MOOD_JOURNEYS,
+  type CuratedSequence,
   type MoodJourney,
   type PoemItem,
   type PromptItem,
@@ -30,10 +36,14 @@ interface AnthologyDrawerProps {
   highlightsCount: number;
   savedStanzas: { poemId: string; poemTitle: string; lines: string[] }[];
   prompts: PromptItem[];
+  sequences: CuratedSequence[];
   onClose: () => void;
   onSelectPoem: (poem: PoemItem) => void;
   onRemoveSavedStanza: (index: number) => void;
   onStartJourney: (journey: MoodJourney) => void;
+  onCreateSequence: (title: string, poemIds: string[]) => void;
+  onStartSequence: (sequence: CuratedSequence) => void;
+  onDeleteSequence: (id: string) => void;
   onSubmitPrompt: (text: string, alias: string) => Promise<void>;
   onMarkArrivalsSeen: () => void;
 }
@@ -48,10 +58,14 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
   highlightsCount,
   savedStanzas,
   prompts,
+  sequences,
   onClose,
   onSelectPoem,
   onRemoveSavedStanza,
   onStartJourney,
+  onCreateSequence,
+  onStartSequence,
+  onDeleteSequence,
   onSubmitPrompt,
   onMarkArrivalsSeen,
 }) => {
@@ -65,6 +79,9 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
   const [submittingPrompt, setSubmittingPrompt] = useState(false);
   const [cachingVolume, setCachingVolume] = useState<string | null>(null);
   const [cachedVolumes, setCachedVolumes] = useState<Record<string, boolean>>({});
+  const [seqTitle, setSeqTitle] = useState("");
+  const [seqPickedIds, setSeqPickedIds] = useState<string[]>([]);
+  const [copiedSeqId, setCopiedSeqId] = useState<string | null>(null);
   const [alertsEnabled, setAlertsEnabled] = useState(() => {
     try {
       return window.localStorage.getItem("unspoken-alerts-v1") === "1";
@@ -359,7 +376,7 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
         )}
 
         {tab === "journeys" && (
-          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
             <p className="text-xs font-sans leading-relaxed text-[#CBB3AC] light:text-[#5D4F52]">
               Guided Mood Journeys glide the 3D camera across matching folios and shift ambient particles into an intentional reading sequence.
             </p>
@@ -396,6 +413,140 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
                 );
               })}
             </div>
+
+            {/* Custom In-Site Listening & Reading Sequences (#14) */}
+            <section className="pt-5 border-t border-[#DFA69E]/18 light:border-[#8A5C5A]/18 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
+                <ListPlus className="w-3.5 h-3.5" />
+                <span>Curate Your Own In-Site Sequence</span>
+              </div>
+              <p className="text-[11px] text-[#CBB3AC] light:text-[#5D4F52]">
+                Select 2 to 7 poem titles in order to weave a custom listening &amp; reading evening, or share its in-site link with someone else.
+              </p>
+
+              <div className="p-3.5 border border-[#DFA69E]/20 light:border-[#8A5C5A]/20 space-y-3">
+                <input
+                  type="text"
+                  maxLength={54}
+                  value={seqTitle}
+                  onChange={(e) => setSeqTitle(e.target.value)}
+                  placeholder="Name this sequence (e.g. Rain on Tuesday)"
+                  className="w-full px-3 py-1.5 text-xs bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] light:bg-white light:border-[#8A5C5A]/25 light:text-[#1C1618]"
+                />
+                <div className="max-h-40 overflow-y-auto grid grid-cols-1 gap-1 pr-1">
+                  {poems.map((p) => {
+                    const orderIdx = seqPickedIds.indexOf(p.id);
+                    const picked = orderIdx !== -1;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => {
+                          setSeqPickedIds((prev) => {
+                            if (prev.includes(p.id)) {
+                              return prev.filter((id) => id !== p.id);
+                            }
+                            if (prev.length >= 7) return prev;
+                            return [...prev, p.id];
+                          });
+                        }}
+                        className={`px-2.5 py-1.5 text-left text-xs border flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                          picked
+                            ? "border-[#DFA69E] bg-[#DFA69E]/16 text-[#F3E1D3] light:border-[#9A5B58] light:bg-[#9A5B58]/14 light:text-[#1C1618]"
+                            : "border-[#DFA69E]/15 text-[#CBB3AC] hover:border-[#DFA69E]/40 light:border-[#8A5C5A]/15 light:text-[#5D4F52]"
+                        }`}
+                      >
+                        <span className="truncate font-heading text-sm">
+                          {p.number}. {p.title}
+                        </span>
+                        <span className="font-mono text-[10px] text-[#DFA69E] light:text-[#9A5B58] shrink-0">
+                          {picked ? `#${orderIdx + 1}` : "+"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-sans uppercase tracking-wider text-[#CBB3AC] light:text-[#5D4F52]">
+                    {seqPickedIds.length}/7 titles selected
+                  </span>
+                  <button
+                    type="button"
+                    disabled={seqPickedIds.length < 2}
+                    onClick={() => {
+                      const cleanTitle =
+                        seqTitle.trim() || "Midnight Sequence";
+                      onCreateSequence(cleanTitle, seqPickedIds);
+                      setSeqTitle("");
+                      setSeqPickedIds([]);
+                    }}
+                    className="px-3 py-1.5 text-[11px] font-sans font-semibold uppercase tracking-wider bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] disabled:opacity-40 cursor-pointer"
+                  >
+                    Save Sequence
+                  </button>
+                </div>
+              </div>
+
+              {sequences.length > 0 && (
+                <div className="space-y-2.5 pt-2">
+                  {sequences.map((seq) => {
+                    const shareLink = `${window.location.origin}/?seq=${encodeURIComponent(
+                      `${seq.title}:${seq.poemIds.join(",")}`
+                    )}`;
+                    return (
+                      <div
+                        key={seq.id}
+                        className="p-3.5 border border-[#DFA69E]/22 light:border-[#8A5C5A]/22 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="font-heading text-xl leading-tight">
+                              {seq.title}
+                            </div>
+                            <div className="text-[10px] font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
+                              {seq.poemIds.length} stops · Title sequence
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSequence(seq.id)}
+                            className="p-1.5 text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] cursor-pointer"
+                            title="Delete sequence"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onStartSequence(seq);
+                              onClose();
+                            }}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 text-[10px] font-sans font-semibold uppercase tracking-wider bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] cursor-pointer"
+                          >
+                            <Compass className="w-3 h-3" />
+                            Start Reading
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(shareLink);
+                              setCopiedSeqId(seq.id);
+                              window.setTimeout(() => setCopiedSeqId(null), 2000);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[10px] font-sans uppercase tracking-wider border border-[#DFA69E]/30 text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/30 light:text-[#5D4F52] cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            {copiedSeqId === seq.id ? "Link Copied" : "Copy In-Site Link"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
         )}
 
@@ -489,6 +640,48 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
               </div>
               <div className="text-[11px] text-[#CBB3AC] light:text-[#5D4F52]">
                 Resonant Mood: <strong className="text-[#DFA69E] light:text-[#9A5B58]">{favoriteMood}</strong>
+              </div>
+            </section>
+
+            {/* Quiet Brass Bookmark Keepsake Badges (#15) */}
+            <section className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                  Sanctuary Keepsakes
+                </h3>
+                <Award className="w-3.5 h-3.5 text-[#DFA69E] light:text-[#9A5B58]" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {KEEPSAKE_BADGES.map((badge) => {
+                  const unlocked =
+                    (badge.id === "first-folio" && readIds.length >= 1) ||
+                    (badge.id === "wing-explorer" && readIds.length >= 3) ||
+                    (badge.id === "midnight-listener" &&
+                      midnightReadIds.length >= 1) ||
+                    (badge.id === "whisper-keeper" &&
+                      (highlightsCount >= 2 || savedStanzas.length >= 1));
+                  return (
+                    <div
+                      key={badge.id}
+                      className={`p-3 border space-y-1 transition-colors ${
+                        unlocked
+                          ? "border-[#DFA69E]/55 bg-[#DFA69E]/10 light:border-[#9A5B58]/55 light:bg-[#9A5B58]/10"
+                          : "border-[#DFA69E]/14 opacity-50 light:border-[#8A5C5A]/18"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
+                        <span>{unlocked ? "Earned" : "Locked"}</span>
+                        {unlocked && <Check className="w-3 h-3" />}
+                      </div>
+                      <div className="font-heading text-base leading-tight">
+                        {badge.title}
+                      </div>
+                      <div className="text-[10px] text-[#CBB3AC] light:text-[#5D4F52]">
+                        {badge.requirement}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </section>
 

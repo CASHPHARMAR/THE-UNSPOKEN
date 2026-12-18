@@ -11,12 +11,14 @@ interface PdfPoemViewerProps {
   pdfUrl: string;
   title: string;
   controlledPage?: number | null;
+  shielded?: boolean;
 }
 
 export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({
   pdfUrl,
   title,
   controlledPage,
+  shielded = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -89,9 +91,10 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({
 
   return (
     <div
-      className="flex flex-col h-full select-none"
+      className="flex flex-col h-full select-none relative"
       onContextMenu={(e) => e.preventDefault()}
       onCopy={(e) => e.preventDefault()}
+      onDragStart={(e) => e.preventDefault()}
     >
       <div className="px-4 py-2 border-b border-[#DFA69E]/15 light:border-[#8A5C5A]/15 flex items-center justify-between gap-2 text-xs font-sans">
         <div className="flex items-center gap-1.5">
@@ -118,9 +121,9 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({
           </button>
           <span
             className="hidden sm:inline-flex items-center gap-1 ml-1 text-[10px] uppercase tracking-wider text-[#CBB3AC]/80 light:text-[#5D4F52]"
-            title="In-site manuscript — downloads disabled"
+            title="In-site manuscript — downloads & capture disabled"
           >
-            <Lock className="w-3 h-3" /> In-Site
+            <Lock className="w-3 h-3" /> In-Site Shield
           </span>
         </div>
 
@@ -149,7 +152,9 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({
 
       <div
         ref={containerRef}
-        className="flex-1 overflow-auto p-3 flex justify-center items-start bg-black/25 light:bg-[#E7DDD1]/55"
+        className={`flex-1 overflow-auto p-3 flex justify-center items-start bg-black/25 light:bg-[#E7DDD1]/55 relative transition-all duration-300 ${
+          shielded ? "blur-md scale-[0.99] opacity-40" : ""
+        }`}
         aria-label={`${title} manuscript viewer`}
       >
         {loading && (
@@ -163,11 +168,28 @@ export const PdfPoemViewer: React.FC<PdfPoemViewerProps> = ({
           </div>
         )}
         {!loading && !error && (
-          <canvas
-            ref={canvasRef}
-            onContextMenu={(e) => e.preventDefault()}
-            className="shadow-xl border border-[#DFA69E]/20 light:border-[#8A5C5A]/20 max-w-full pointer-events-none select-none"
-          />
+          <div className="relative inline-block">
+            <canvas
+              ref={canvasRef}
+              onContextMenu={(e) => e.preventDefault()}
+              className="shadow-xl border border-[#DFA69E]/20 light:border-[#8A5C5A]/20 max-w-full pointer-events-none select-none"
+            />
+            {/* Faint dynamic in-site session watermark over manuscript */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4 opacity-[0.09] select-none overflow-hidden"
+            >
+              <span className="-rotate-12 font-heading text-xs tracking-[0.28em] uppercase text-[#DFA69E] light:text-[#8E4B45]">
+                The Unspoken &middot; In-Site Manuscript
+              </span>
+              <span className="-rotate-12 self-center font-heading text-xs tracking-[0.28em] uppercase text-[#DFA69E] light:text-[#8E4B45]">
+                {title} &middot; Sanctuary Read-Only
+              </span>
+              <span className="-rotate-12 self-end font-heading text-xs tracking-[0.28em] uppercase text-[#DFA69E] light:text-[#8E4B45]">
+                No Export &middot; Calvin Selassie
+              </span>
+            </div>
+          </div>
         )}
       </div>
     </div>

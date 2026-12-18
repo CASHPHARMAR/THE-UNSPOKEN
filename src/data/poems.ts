@@ -2,6 +2,18 @@ export type MoodEffect = "motes" | "rain" | "dawn" | "embers";
 export type PoemLayoutStyle = "free-verse" | "centered" | "staggered" | "prose";
 export type ReaderPaperTheme = "obsidian" | "parchment" | "ivory" | "sepia";
 export type WaxSealColor = "crimson" | "rose" | "gold" | "obsidian";
+export type SpineFinishId = "obsidian" | "crimson" | "emerald" | "ivory" | "amber";
+
+export const SPINE_FINISHES: Record<
+  SpineFinishId,
+  { label: string; leatherHex: string; foilHex: string }
+> = {
+  obsidian: { label: "Obsidian Linen", leatherHex: "#1a1518", foilHex: "#d5a39b" },
+  crimson: { label: "Crimson Velvet", leatherHex: "#44171f", foilHex: "#e6c38d" },
+  emerald: { label: "Midnight Emerald", leatherHex: "#162b26", foilHex: "#d8be8f" },
+  ivory: { label: "Antique Vellum", leatherHex: "#d9cfc2", foilHex: "#8d5852" },
+  amber: { label: "Burnished Umber", leatherHex: "#3a2518", foilHex: "#e8bf84" },
+};
 
 export const CHAMBER_WINGS = [
   "All Wings",
@@ -58,6 +70,12 @@ export const WAX_SEAL_COLORS: Record<
   obsidian: { label: "Black Wax", hex: "#241B1E", border: "#B89A94" },
 };
 
+export interface VoicePlaybackStats {
+  whisper: number;
+  baritone: number;
+  storyteller: number;
+}
+
 export interface PoemItem {
   id: string;
   number: string;
@@ -75,6 +93,7 @@ export interface PoemItem {
   pdfUrl?: string;
   coverImageUrl?: string;
   layoutStyle?: PoemLayoutStyle;
+  spineFinish?: SpineFinishId;
   feelings?: string[];
   nextPoemId?: string;
   giftOpens?: number;
@@ -83,7 +102,12 @@ export interface PoemItem {
   translationTitle?: string;
   translationStanzas?: string[][];
   publishAt?: string;
+  previewSecret?: string;
   viewCount?: number;
+  voiceStats?: VoicePlaybackStats;
+  topHighlightedLine?: string;
+  pacingNotes?: string;
+  estReadAloudSec?: number;
   published?: boolean;
   sortOrder?: number;
 }
@@ -96,6 +120,45 @@ export interface WhisperItem {
   resonanceTag: string;
   createdAt: string;
 }
+
+export interface ListenerNoteItem {
+  id: string;
+  poemId: string;
+  authorName: string;
+  voiceUsed: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface CuratedSequence {
+  id: string;
+  title: string;
+  poemIds: string[];
+  createdAt: string;
+}
+
+export const KEEPSAKE_BADGES = [
+  {
+    id: "first-folio",
+    title: "Brass Bookmark",
+    requirement: "Open your first folio",
+  },
+  {
+    id: "wing-explorer",
+    title: "Gallery Key",
+    requirement: "Read 3 poems in the sanctuary",
+  },
+  {
+    id: "midnight-listener",
+    title: "Owl's Lantern",
+    requirement: "Listen or read after midnight",
+  },
+  {
+    id: "whisper-keeper",
+    title: "Wax Signet",
+    requirement: "Highlight 2+ lines or save a stanza",
+  },
+] as const;
 
 export interface PromptItem {
   id: string;

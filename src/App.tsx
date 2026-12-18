@@ -20,12 +20,15 @@ import { OfflineIndicator } from "./components/PWAInstallButton";
 import { AdminDashboard } from "./components/admin/AdminDashboard";
 import {
   POEMS,
+  type CuratedSequence,
+  type ListenerNoteItem,
   type MoodEffect,
   type MoodJourney,
   type PoemItem,
   type PoemResonanceCounts,
   type PromptItem,
   type StudyArtifact,
+  type VoicePlaybackStats,
   type WaxSealColor,
   type WhisperItem,
 } from "./data/poems";
@@ -36,11 +39,14 @@ import type {
 } from "./three/UnspokenSceneManager";
 import { soundscape, type SoundscapeLevels } from "./audio/SoundscapeEngine";
 import {
+  addListenerNote,
   addPrompt,
   addWhisper,
+  deleteListenerNote,
   deletePoem,
   deletePrompt,
   deleteWhisper,
+  fetchListenerNotes,
   fetchPoems,
   fetchPrompts,
   fetchResonanceMap,
@@ -48,6 +54,8 @@ import {
   incrementGiftOpen,
   incrementPoemView,
   incrementResonance,
+  recordTopHighlightStat,
+  recordVoicePlayback,
   upsertPoem,
 } from "./services/poetryBackend";
 
@@ -82,6 +90,7 @@ const AppContent: React.FC = () => {
 
   const [poems, setPoems] = useState<PoemItem[]>(POEMS);
   const [whispers, setWhispers] = useState<WhisperItem[]>([]);
+  const [listenerNotes, setListenerNotes] = useState<ListenerNoteItem[]>([]);
   const [prompts, setPrompts] = useState<PromptItem[]>([]);
   const [resonances, setResonances] = useState<
     Record<string, PoemResonanceCounts>
@@ -163,6 +172,13 @@ const AppContent: React.FC = () => {
   const [highlights, setHighlights] = useState<LineHighlight[]>(() =>
     loadJsonStorage("unspoken-highlights-v1", [])
   );
+  const [sequences, setSequences] = useState<CuratedSequence[]>(() =>
+    loadJsonStorage("unspoken-sequences-v1", [])
+  );
+  const [previewToken, setPreviewToken] = useState<string | null>(null);
+  const [presenceCount, setPresenceCount] = useState<number>(() =>
+    2 + Math.floor(Math.random() * 3)
+  );
 
   // Direct-Link Admin Console state (/zxc) — anyone with /zxc has instant access
   const isZxcPath = () =>
@@ -171,6 +187,14 @@ const AppContent: React.FC = () => {
       window.location.hash.toLowerCase() === "#zxc");
 
   const [adminOpen, setAdminOpen] = useState(() => isZxcPath());
+  const [thresholdVisible, setThresholdVisible] = useState(() => {
+    if (isZxcPath() || prefersReducedMotion) return false;
+    try {
+      return !window.sessionStorage.getItem("unspoken-threshold-seen");
+    } catch {
+      return true;
+    }
+  });
 
   const activeSection = getActiveSection(progress);
   const activeMood: MoodEffect =
@@ -193,15 +217,22 @@ const AppContent: React.FC = () => {
   }, [whispers]);
 
   const refreshBackendData = useCallback(async () => {
-    const [loadedPoems, loadedWhispers, loadedPrompts, loadedResonances] =
-      await Promise.all([
-        fetchPoems(false),
-        fetchWhispers(),
-        fetchPrompts(),
-        fetchResonanceMap(),
-      ]);
+    const [
+      loadedPoems,
+      loadedWhispers,
+      loadedListenerNotes,
+      loadedPrompts,
+      loadedResonances,
+    ] = await Promise.all([
+      fetchPoems(false),
+      fetchWhispers(),
+      fetchListenerNotes(),
+      fetchPrompts(),
+      fetchResonanceMap(),
+    ]);
     setPoems(loadedPoems);
     setWhispers(loadedWhispers);
+    setListenerNotes(loadedListenerNotes);
     setPrompts(loadedPrompts);
     setResonances(loadedResonances);
   }, []);
@@ -209,6 +240,30 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     void refreshBackendData();
   }, [refreshBackendData]);
+
+  // Anonymous quiet sanctuary presence drift (#11) & Threshold Doorway fade (#5)
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setPresenceCount((prev) => {
+        const delta = Math.random() < 0.5 ? -1 : 1;
+        return Math.min(7, Math.max(1, prev + delta));
+      });
+    }, 28000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!isReady || !thresholdVisible || adminOpen) return;
+    const hideId = window.setTimeout(() => {
+      setThresholdVisible(false);
+      try {
+        window.sessionStorage.setItem("unspoken-threshold-seen", "1");
+      } catch {
+        // ignore
+      }
+    }, 2300);
+    return () => window.clearTimeout(hideId);
+  }, [isReady, thresholdVisible, adminOpen]);
 
   // First visit seeds seenIds cleanly
   useEffect(() => {
@@ -271,11 +326,43 @@ const AppContent: React.FC = () => {
     }
   }, [autoWeatherSync]);
 
-  // Deep-link, Sealed Gift & In-Site Quote Card URL parsing
+  // Deep-link, Sealed Gift, Early Preview, Custom Sequence & In-Site Quote URL parsing
   useEffect(() => {
     if (!isReady || poems.length === 0) return;
     const params = new URLSearchParams(window.location.search);
     const poemParam = params.get("poem");
+    const previewParam = params.get("preview");
+    if (previewParam) {
+      setPreviewToken(previewParam);
+    }
+    const seqParam = params.get("seq");
+    if (seqParam) {
+      const colonIdx = seqParam.indexOf(":");
+      const seqTitle =
+        colonIdx > 0 ? seqParam.slice(0, colonIdx) : "Shared Evening";
+      const idsRaw = colonIdx > 0 ? seqParam.slice(colonIdx + 1) : seqParam;
+      const validIds = idsRaw
+        .split(",")
+        .map((id) => id.trim())
+        .filter((id) => poems.some((p) => p.id === id));
+      if (validIds.length > 0) {
+        const first = poems.find((p) => p.id === validIds[0])!;
+        setActiveJourney({
+          journey: {
+            id: `seq-link-${Date.now()}`,
+            title: seqTitle,
+            subtitle: "Shared In-Site Sequence",
+            mood: first.moodEffect,
+            poemIds: validIds,
+          },
+          stepIndex: 0,
+        });
+        setSelectedPoem(first);
+        sceneRef.current?.focusPoem(first.id);
+        return;
+      }
+    }
+
     const giftTo = params.get("giftTo") ?? undefined;
     const giftMsg = params.get("giftMsg") ?? undefined;
     const sealParam = (params.get("seal") as WaxSealColor | null) ?? undefined;
@@ -588,6 +675,12 @@ const AppContent: React.FC = () => {
         next = prev.map((h, i) => (i === idx ? { ...h, note } : h));
       } else {
         next = [{ poemId, key, line, note }, ...prev];
+        void recordTopHighlightStat(poemId, line);
+        setPoems((curr) =>
+          curr.map((p) =>
+            p.id === poemId ? { ...p, topHighlightedLine: line.trim().slice(0, 140) } : p
+          )
+        );
       }
       window.localStorage.setItem("unspoken-highlights-v1", JSON.stringify(next));
       return next;
@@ -656,6 +749,66 @@ const AppContent: React.FC = () => {
     setWhispers((prev) => [created, ...prev]);
   };
 
+  const handleLeaveListenerNote = async (
+    poemId: string,
+    authorName: string,
+    voiceUsed: string,
+    note: string
+  ) => {
+    const created = await addListenerNote({
+      poemId,
+      authorName,
+      voiceUsed,
+      note,
+    });
+    setListenerNotes((prev) => [created, ...prev]);
+  };
+
+  const handleVoicePlay = useCallback(
+    (poemId: string, voiceKey: keyof VoicePlaybackStats) => {
+      void recordVoicePlayback(poemId, voiceKey).then((updated) => {
+        setPoems((prev) =>
+          prev.map((p) => (p.id === poemId ? { ...p, voiceStats: updated } : p))
+        );
+      });
+    },
+    []
+  );
+
+  const handleCreateSequence = (title: string, poemIds: string[]) => {
+    const created: CuratedSequence = {
+      id: `seq-${Date.now()}`,
+      title,
+      poemIds,
+      createdAt: new Date().toISOString(),
+    };
+    setSequences((prev) => {
+      const next = [created, ...prev];
+      window.localStorage.setItem("unspoken-sequences-v1", JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const handleStartSequence = (seq: CuratedSequence) => {
+    const first = poems.find((p) => p.id === seq.poemIds[0]) ?? poems[0];
+    if (!first) return;
+    handleStartJourney({
+      id: seq.id,
+      title: seq.title,
+      subtitle: "Curated In-Site Sequence",
+      mood: first.moodEffect,
+      poemIds: seq.poemIds,
+    });
+  };
+
+  const handleDeleteSequence = (id: string) => {
+    setSequences((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      window.localStorage.setItem("unspoken-sequences-v1", JSON.stringify(next));
+      return next;
+    });
+  };
+
   const handleSubmitPrompt = async (text: string, alias: string) => {
     const created = await addPrompt(text, alias);
     setPrompts((prev) => [created, ...prev]);
@@ -690,6 +843,12 @@ const AppContent: React.FC = () => {
     return { cloudSynced: res.cloudSynced, error: res.error };
   };
 
+  const handleDeleteListenerNoteAdmin = async (noteId: string) => {
+    const res = await deleteListenerNote(noteId);
+    setListenerNotes(res.items);
+    return { cloudSynced: res.cloudSynced, error: res.error };
+  };
+
   const handleDeletePromptAdmin = async (promptId: string) => {
     const res = await deletePrompt(promptId);
     setPrompts(res.items);
@@ -704,6 +863,7 @@ const AppContent: React.FC = () => {
         poems={poems}
         whisperCounts={whisperCounts}
         candleWarmth={candleWarmth}
+        presenceCount={presenceCount}
         theme={theme}
         moodEffect={activeMood}
         qualityTier={qualityTier}
@@ -716,12 +876,42 @@ const AppContent: React.FC = () => {
         onPoemHover={handlePoemHover}
         onStudyArtifactHover={handleStudyHover}
         onStudyArtifactSelect={handleStudySelect}
-        onCandleCycle={(w) => setCandleWarmth(w)}
+        onCandleCycle={(w, prev) => {
+          setCandleWarmth(w);
+          if (w <= 0.12 && prev > 0.12) {
+            soundscape.playCandleSnuff();
+          } else if (w > 0.12 && prev <= 0.12) {
+            soundscape.playCandleRelight();
+          }
+        }}
         onHeroBookFlip={handleTurnHeroPage}
-        onSpatialPanChange={(pan) => soundscape.setSpatialPan(pan)}
+        onSpatialBalanceChange={(pan, nearAlcove) =>
+          soundscape.setSpatialRoomBalance(pan, nearAlcove)
+        }
         onContextLostChange={setContextLost}
         onReady={() => setIsReady(true)}
       />
+
+      {/* Threshold Doorway Entrance Ceremony (#5) */}
+      {isReady && thresholdVisible && !adminOpen && (
+        <div
+          onClick={() => setThresholdVisible(false)}
+          className="fixed inset-0 z-40 flex items-center justify-center bg-[#090608]/86 transition-opacity duration-700 cursor-pointer px-6"
+          role="presentation"
+        >
+          <div className="max-w-md text-center space-y-3 border border-[#DFA69E]/30 bg-[#0F0A0C]/94 px-8 py-7 shadow-2xl">
+            <span className="block font-sans text-[10px] tracking-[0.28em] uppercase text-[#DFA69E]">
+              Candlelit Threshold
+            </span>
+            <h2 className="font-heading text-3xl text-[#F3E1D3]">
+              Step softly into the sanctuary.
+            </h2>
+            <p className="font-sans text-xs text-[#CBB3AC] leading-relaxed">
+              Only poem titles wait across the stone and candlelight. Open any folio to read or listen aloud.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Graceful WebGL Loading / Context-Lost Fallback (skipped on /zxc so console loads immediately) */}
       {!adminOpen && (!isReady || contextLost) && (
@@ -756,6 +946,7 @@ const AppContent: React.FC = () => {
       <HeroOverlay
         poems={poems}
         readIds={readIds}
+        presenceCount={presenceCount}
         progress={progress}
         activeWing={activeWing}
         selectedPoem={selectedPoem}
@@ -782,6 +973,11 @@ const AppContent: React.FC = () => {
             ? whispers.filter((w) => w.poemId === selectedPoem.id)
             : []
         }
+        listenerNotes={
+          selectedPoem
+            ? listenerNotes.filter((n) => n.poemId === selectedPoem.id)
+            : []
+        }
         resonances={
           selectedPoem
             ? resonances[selectedPoem.id] ?? {
@@ -791,6 +987,7 @@ const AppContent: React.FC = () => {
               }
             : { stayed: 0, midnight: 0, needed: 0 }
         }
+        previewToken={previewToken}
         onClose={handleCloseReader}
         onSelectPoem={handleSelectPoem}
         onToggleBookmark={handleToggleBookmark}
@@ -801,6 +998,8 @@ const AppContent: React.FC = () => {
         }
         onOpenGiftModal={(poem) => setGiftModalPoem(poem)}
         onLeaveWhisper={handleLeaveWhisper}
+        onLeaveListenerNote={handleLeaveListenerNote}
+        onVoicePlay={handleVoicePlay}
         onReact={(id, kind) => void handleReact(id, kind)}
       />
 
@@ -862,10 +1061,14 @@ const AppContent: React.FC = () => {
         highlightsCount={highlights.length}
         savedStanzas={savedStanzas}
         prompts={prompts}
+        sequences={sequences}
         onClose={() => setAnthologyOpen(false)}
         onSelectPoem={handleSelectPoem}
         onRemoveSavedStanza={handleRemoveSavedStanza}
         onStartJourney={handleStartJourney}
+        onCreateSequence={handleCreateSequence}
+        onStartSequence={handleStartSequence}
+        onDeleteSequence={handleDeleteSequence}
         onSubmitPrompt={handleSubmitPrompt}
         onMarkArrivalsSeen={handleMarkArrivalsSeen}
       />
@@ -914,11 +1117,13 @@ const AppContent: React.FC = () => {
         <AdminDashboard
           poems={poems}
           whispers={whispers}
+          listenerNotes={listenerNotes}
           prompts={prompts}
           resonances={resonances}
           onSavePoem={handleSavePoemAdmin}
           onDeletePoem={handleDeletePoemAdmin}
           onDeleteWhisper={handleDeleteWhisperAdmin}
+          onDeleteListenerNote={handleDeleteListenerNoteAdmin}
           onDeletePrompt={handleDeletePromptAdmin}
           onRefreshData={refreshBackendData}
           onBackToSanctuary={() => setAdminOpen(false)}

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { PoemItem } from "../../data/poems";
+import { SPINE_FINISHES, type PoemItem } from "../../data/poems";
 import {
   createContactShadowTexture,
   createPoemSpreadTexture,
@@ -37,10 +37,18 @@ export function createPoemFolio(
   const rightTex = createPoemSpreadTexture(poem, "right", maxAniso);
   const shadowTex = createContactShadowTexture();
 
+  const finish = SPINE_FINISHES[poem.spineFinish ?? "obsidian"] ?? SPINE_FINISHES.obsidian;
+
   const coverMat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color("#1a1518"),
-    roughness: 0.72,
-    metalness: 0.08,
+    color: new THREE.Color(finish.leatherHex),
+    roughness: 0.68,
+    metalness: 0.1,
+  });
+
+  const foilMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(finish.foilHex),
+    roughness: 0.28,
+    metalness: 0.85,
   });
 
   const leftMat = new THREE.MeshStandardMaterial({
@@ -110,7 +118,7 @@ export function createPoemFolio(
   const collarGeo = new THREE.TorusGeometry(0.31, 0.016, 12, 32);
   collarGeo.rotateX(Math.PI / 2);
   geometries.push(collarGeo);
-  const collarMesh = new THREE.Mesh(collarGeo, mats.roseBronze);
+  const collarMesh = new THREE.Mesh(collarGeo, foilMat);
   collarMesh.position.y = 0.98;
   group.add(collarMesh);
 
@@ -179,10 +187,10 @@ export function createPoemFolio(
   folioFloatingGroup.add(makeCurvedWing(true));
   folioFloatingGroup.add(makeCurvedWing(false));
 
-  // Spine brass medallion at center
+  // Spine foil medallion at center
   const pinGeo = new THREE.CylinderGeometry(0.025, 0.025, 1.06, 12);
   geometries.push(pinGeo);
-  const spinePin = new THREE.Mesh(pinGeo, mats.roseBronze);
+  const spinePin = new THREE.Mesh(pinGeo, foilMat);
   spinePin.position.set(0, 0, 0.015);
   folioFloatingGroup.add(spinePin);
 
@@ -264,6 +272,7 @@ export function createPoemFolio(
   const dispose = () => {
     geometries.forEach((g) => g.dispose());
     coverMat.dispose();
+    foilMat.dispose();
     leftMat.dispose();
     rightMat.dispose();
     haloMat.dispose();

@@ -12,7 +12,9 @@ import {
   Edit3,
   FileText,
   GripVertical,
+  Headphones,
   Languages,
+  Lock,
   MessageSquare,
   Plus,
   Shield,
@@ -20,17 +22,21 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import type {
-  MoodEffect,
-  PoemItem,
-  PoemLayoutStyle,
-  PoemResonanceCounts,
-  PromptItem,
-  WhisperItem,
+import {
+  SPINE_FINISHES,
+  type ListenerNoteItem,
+  type MoodEffect,
+  type PoemItem,
+  type PoemLayoutStyle,
+  type PoemResonanceCounts,
+  type PromptItem,
+  type SpineFinishId,
+  type WhisperItem,
 } from "../../data/poems";
 import { extractPdfPoemData } from "../../lib/pdfTools";
 import { isSupabaseConfigured } from "../../lib/supabase";
 import {
+  adviseSequelWithKiloAI,
   analyzePoemPdfWithKiloAI,
   ocrScannedPoemImagesWithKiloAI,
   translatePoemWithKiloAI,
@@ -43,11 +49,13 @@ import {
 interface AdminDashboardProps {
   poems: PoemItem[];
   whispers: WhisperItem[];
+  listenerNotes: ListenerNoteItem[];
   prompts: PromptItem[];
   resonances: Record<string, PoemResonanceCounts>;
   onSavePoem: (poem: PoemItem) => Promise<{ cloudSynced: boolean; error?: string }>;
   onDeletePoem: (poemId: string) => Promise<{ cloudSynced: boolean; error?: string }>;
   onDeleteWhisper: (whisperId: string) => Promise<{ cloudSynced: boolean; error?: string }>;
+  onDeleteListenerNote: (noteId: string) => Promise<{ cloudSynced: boolean; error?: string }>;
   onDeletePrompt: (promptId: string) => Promise<{ cloudSynced: boolean; error?: string }>;
   onRefreshData: () => Promise<void>;
   onBackToSanctuary: () => void;
@@ -87,6 +95,7 @@ function createBlankPoem(nextIndex: number): PoemItem {
     writtenDate: "December 2026",
     moodEffect: "motes",
     layoutStyle: "free-verse",
+    spineFinish: "obsidian",
     feelings: ["Quiet Hours"],
     nextPoemId: "",
     excerpt: "",
@@ -98,6 +107,7 @@ function createBlankPoem(nextIndex: number): PoemItem {
     translationLanguage: "",
     translationTitle: "",
     publishAt: "",
+    previewSecret: "",
     published: true,
     sortOrder: nextIndex + 1,
     stanzas: [[""]],
@@ -121,11 +131,13 @@ create policy "Admin delete whispers"
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   poems,
   whispers,
+  listenerNotes,
   prompts,
   resonances,
   onSavePoem,
   onDeletePoem,
   onDeleteWhisper,
+  onDeleteListenerNote,
   onDeletePrompt,
   onRefreshData,
   onBackToSanctuary,
@@ -141,6 +153,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [translationText, setTranslationText] = useState("");
   const [saving, setSaving] = useState(false);
   const [translating, setTranslating] = useState(false);
+  const [advisingSequel, setAdvisingSequel] = useState(false);
+  const [copiedPreview, setCopiedPreview] = useState(false);
   const [pdfBusyStage, setPdfBusyStage] = useState<
     "extracting" | "analyzing" | "ocr" | null
   >(null);
@@ -247,6 +261,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         dedication: ai.dedication,
         excerpt: ai.excerpt,
         marginNote: ai.marginNote,
+        pacingNotes: ai.pacingNotes ?? prev.pacingNotes,
+        estReadAloudSec: ai.estReadAloudSec ?? prev.estReadAloudSec,
         stanzas: resolvedStanzas,
         stanzaPageMap: params.stanzaPageMap ?? prev.stanzaPageMap,
         time: params.readTime ?? prev.time,
@@ -377,6 +393,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         dedication: ai.dedication,
         excerpt: ai.excerpt,
         marginNote: ai.marginNote,
+        pacingNotes: ai.pacingNotes,
+        estReadAloudSec: ai.estReadAloudSec,
         stanzas: resolvedStanzas,
         stanzaPageMap: extracted.stanzaPageMap,
         time: extracted.readTime,
@@ -466,6 +484,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       showToast(`Translated to ${targetLang} via ${res.modelUsed}.`);
     } finally {
       setTranslating(false);
+    }
+  };
+
+  const handleAiSequelAdvisor = async () => {
+    const candidates = poems.filter((p) => p.id !== editingPoem.id);
+    if (!candidates.length || advisingSequel) return;
+    setAdvisingSequel(true);
+    try {
+      const suggestion = await adviseSequelWithKiloAI({
+        currentTitle: editingPoem.title || "Untitled Poem",
+        currentTheme: editingPoem.theme,
+        currentFeelings: feelingsText
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+        candidates: candidates.map((c) => ({
+          id: c.id,
+          number: c.number,
+          title: c.title,
+          theme: c.theme,
+        })),
+      });
+      if (suggestion) {
+        setEditingPoem((prev) => ({ ...prev, nextPoemId: suggestion.suggestedId }));
+        const target = candidates.find((c) => c.id === suggestion.suggestedId);
+        showToast(
+          `AI suggests "${target?.title ?? "Sequel"}": ${suggestion.reason}`
+        );
+      }
+    } finally {
+      setAdvisingSequel(false);
     }
   };
 
@@ -1126,27 +1175,140 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <label className="block text-xs text-[#9fa7b3] mb-1">
                           Continue To Sequel (Optional)
                         </label>
-                        <select
-                          value={editingPoem.nextPoemId || ""}
-                          onChange={(e) =>
-                            setEditingPoem({
-                              ...editingPoem,
-                              nextPoemId: e.target.value,
-                            })
-                          }
-                          className="w-full h-9 px-2.5 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
-                        >
-                          <option value="">None (Standalone)</option>
-                          {poems
-                            .filter((p) => p.id !== editingPoem.id)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.number}. {p.title}
-                              </option>
-                            ))}
-                        </select>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={editingPoem.nextPoemId || ""}
+                            onChange={(e) =>
+                              setEditingPoem({
+                                ...editingPoem,
+                                nextPoemId: e.target.value,
+                              })
+                            }
+                            className="flex-1 h-9 px-2.5 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                          >
+                            <option value="">None (Standalone)</option>
+                            {poems
+                              .filter((p) => p.id !== editingPoem.id)
+                              .map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.number}. {p.title}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={advisingSequel || poems.length < 2}
+                            onClick={() => void handleAiSequelAdvisor()}
+                            className="h-9 px-2.5 text-[11px] bg-[#22252b] hover:bg-[#2c3235] border border-[#2c3235] text-[#FF9830] rounded-sm cursor-pointer disabled:opacity-45 shrink-0"
+                            title="Ask Kilo AI to suggest the best sequel poem"
+                          >
+                            {advisingSequel ? "..." : "AI Pick"}
+                          </button>
+                        </div>
                       </div>
                     </div>
+
+                    {/* 3D Book Spine Leather & Foil + Midnight Premiere Preview Token (#17, #18, #19) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          3D Folio Binding (Leather &amp; Foil)
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(Object.keys(SPINE_FINISHES) as SpineFinishId[]).map(
+                            (finishId) => {
+                              const spec = SPINE_FINISHES[finishId];
+                              const active =
+                                (editingPoem.spineFinish || "obsidian") ===
+                                finishId;
+                              return (
+                                <button
+                                  key={finishId}
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingPoem({
+                                      ...editingPoem,
+                                      spineFinish: finishId,
+                                    })
+                                  }
+                                  className={`px-2 py-1 text-[11px] border rounded-sm flex items-center gap-1.5 cursor-pointer ${
+                                    active
+                                      ? "border-[#FF9830] bg-[#22252b] text-white"
+                                      : "border-[#2c3235] bg-[#111217] text-[#9fa7b3]"
+                                  }`}
+                                >
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full border"
+                                    style={{
+                                      backgroundColor: spec.leatherHex,
+                                      borderColor: spec.foilHex,
+                                    }}
+                                  />
+                                  <span>{spec.label}</span>
+                                </button>
+                              );
+                            }
+                          )}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1 inline-flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          Early-Reader Preview Passcode (Optional)
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            maxLength={28}
+                            value={editingPoem.previewSecret || ""}
+                            onChange={(e) =>
+                              setEditingPoem({
+                                ...editingPoem,
+                                previewSecret: e.target.value,
+                              })
+                            }
+                            placeholder="e.g. midnight-vip"
+                            className="flex-1 h-9 px-2.5 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                          />
+                          {editingPoem.previewSecret?.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const url = `${window.location.origin}/?poem=${encodeURIComponent(
+                                  editingPoem.id
+                                )}&preview=${encodeURIComponent(
+                                  editingPoem.previewSecret!.trim()
+                                )}`;
+                                void navigator.clipboard.writeText(url);
+                                setCopiedPreview(true);
+                                window.setTimeout(
+                                  () => setCopiedPreview(false),
+                                  2000
+                                );
+                              }}
+                              className="h-9 px-2.5 text-[11px] bg-[#22252b] border border-[#2c3235] text-white rounded-sm cursor-pointer shrink-0"
+                            >
+                              {copiedPreview ? "Copied" : "Copy Link"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {editingPoem.pacingNotes && (
+                      <div className="px-3 py-2 bg-[#111217] border border-[#2c3235] rounded-sm text-xs text-[#9fa7b3] flex items-center justify-between gap-2">
+                        <span>
+                          <strong className="text-white">AI Pacing Note:</strong>{" "}
+                          {editingPoem.pacingNotes}
+                        </span>
+                        {editingPoem.estReadAloudSec && (
+                          <span className="font-mono text-[11px] text-[#FF9830] shrink-0">
+                            ~{editingPoem.estReadAloudSec}s read-aloud
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div>
                       <label className="block text-xs text-[#9fa7b3] mb-1">
@@ -1374,6 +1536,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             />
                           </div>
                         </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-[#8e95a2]">
+                          <span className="inline-flex items-center gap-1.5 font-mono">
+                            <Headphones className="w-3 h-3 text-[#FF9830]" />
+                            Whisper {p.voiceStats?.whisper ?? 0} &middot; Baritone{" "}
+                            {p.voiceStats?.baritone ?? 0} &middot; Storyteller{" "}
+                            {p.voiceStats?.storyteller ?? 0}
+                          </span>
+                          {p.topHighlightedLine && (
+                            <span className="italic text-[#ccccdc] truncate max-w-md">
+                              Top line: “{p.topHighlightedLine}”
+                            </span>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
@@ -1427,6 +1602,65 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               }}
                               className="p-1.5 text-[#9fa7b3] hover:text-[#ff8a96] border border-[#2c3235] rounded-sm cursor-pointer shrink-0"
                               title="Delete whisper"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                {/* Post-Listen Reader Notes Moderation (#21) */}
+                <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5">
+                  <div className="flex items-center gap-2 mb-4">
+                    <Headphones className="w-4 h-4 text-[#FF9830]" />
+                    <h2 className="text-sm font-semibold text-white">
+                      Post-Listen Reader Notes ({listenerNotes.length})
+                    </h2>
+                  </div>
+                  {listenerNotes.length === 0 ? (
+                    <p className="text-xs text-[#8e95a2]">
+                      No post-listen listener notes yet.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#2c3235]">
+                      {listenerNotes.map((ln) => {
+                        const poemTitle =
+                          poems.find((p) => p.id === ln.poemId)?.title ||
+                          `Poem #${ln.poemId}`;
+                        return (
+                          <div
+                            key={ln.id}
+                            className="py-3 flex items-start justify-between gap-4"
+                          >
+                            <div>
+                              <div className="text-xs text-[#8e95a2]">
+                                <span className="text-[#FF9830] font-medium">
+                                  {ln.authorName}
+                                </span>{" "}
+                                listened with{" "}
+                                <span className="text-white">{ln.voiceUsed}</span>{" "}
+                                to <span className="text-white">{poemTitle}</span>
+                              </div>
+                              <p className="text-sm text-[#ccccdc] mt-1">
+                                “{ln.note}”
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void onDeleteListenerNote(ln.id).then((res) => {
+                                  showToast(
+                                    res.error
+                                      ? `Deleted locally (${res.error})`
+                                      : "Listener note deleted"
+                                  );
+                                });
+                              }}
+                              className="p-1.5 text-[#9fa7b3] hover:text-[#ff8a96] border border-[#2c3235] rounded-sm cursor-pointer shrink-0"
+                              title="Delete listener note"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

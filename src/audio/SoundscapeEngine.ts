@@ -155,10 +155,21 @@ class SoundscapeEngine {
     }
   }
 
+  public setSpatialRoomBalance(pan: number, nearWindowWeight: number) {
+    if (!this.ctx) return;
+    if (this.pannerNode) {
+      const clamped = Math.max(-0.75, Math.min(0.75, pan));
+      this.pannerNode.pan.setTargetAtTime(clamped, this.ctx.currentTime, 0.08);
+    }
+    const now = this.ctx.currentTime;
+    const windowBoost = 1 + Math.max(0, Math.min(1, nearWindowWeight)) * 0.4;
+    const deskBoost = 1 + (1 - Math.max(0, Math.min(1, nearWindowWeight))) * 0.25;
+    this.rainGain?.gain.setTargetAtTime(this.levels.rain * 0.45 * windowBoost, now, 0.2);
+    this.hearthGain?.gain.setTargetAtTime(this.levels.hearth * 0.65 * deskBoost, now, 0.2);
+  }
+
   public setSpatialPan(pan: number) {
-    if (!this.ctx || !this.pannerNode) return;
-    const clamped = Math.max(-0.75, Math.min(0.75, pan));
-    this.pannerNode.pan.setTargetAtTime(clamped, this.ctx.currentTime, 0.08);
+    this.setSpatialRoomBalance(pan, 0.5);
   }
 
   public isMuted(): boolean {
@@ -194,6 +205,54 @@ class SoundscapeEngine {
     src.start();
   }
 
+  public playCandleSnuff() {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const dur = 0.35;
+    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) {
+      const decay = 1 - i / ch.length;
+      ch[i] = (Math.random() * 2 - 1) * decay * decay * 0.18;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1400, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(220, ctx.currentTime + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.28;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start();
+  }
+
+  public playCandleRelight() {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const env = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(760, now + 0.16);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.exponentialRampToValueAtTime(0.045, now + 0.02);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+    osc.connect(env);
+    env.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
   public playFolioChime() {
     if (this.muted) return;
     const ctx = this.ensureContext();
@@ -214,6 +273,11 @@ class SoundscapeEngine {
     env.connect(this.masterGain);
     osc.start(now);
     osc.stop(now + 0.5);
+  }
+
+  public fadeOutForSleep() {
+    if (!this.ctx || !this.masterGain) return;
+    this.masterGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 1.4);
   }
 
   public dispose() {

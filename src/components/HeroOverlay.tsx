@@ -7,11 +7,13 @@ import {
   type StudyArtifact,
 } from "../data/poems";
 import { PATHS, LOGO_ALT, LOGO_FULL_SIZE } from "../config/site";
+import { matchPoemsByMoodPrompt } from "../services/kiloAi";
 import { PWAInstallButton } from "./PWAInstallButton";
 
 interface HeroOverlayProps {
   poems: PoemItem[];
   readIds: string[];
+  presenceCount: number;
   progress: number;
   activeWing: string;
   selectedPoem: PoemItem | null;
@@ -30,6 +32,7 @@ interface HeroOverlayProps {
 export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   poems,
   readIds,
+  presenceCount,
   progress,
   activeWing,
   selectedPoem,
@@ -47,6 +50,39 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   const [titleQuery, setTitleQuery] = useState("");
   const [selectedFeeling, setSelectedFeeling] = useState<string>("All");
   const [titlesCollapsed, setTitlesCollapsed] = useState(false);
+  const [mirrorOpen, setMirrorOpen] = useState(false);
+  const [mirrorPrompt, setMirrorPrompt] = useState("");
+  const [mirrorLoading, setMirrorLoading] = useState(false);
+  const [mirrorMatches, setMirrorMatches] = useState<
+    Array<{ poem: PoemItem; note: string }>
+  >([]);
+
+  const handleMoodMirrorSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mirrorPrompt.trim() || mirrorLoading) return;
+    setMirrorLoading(true);
+    try {
+      const results = await matchPoemsByMoodPrompt({
+        feelingPrompt: mirrorPrompt.trim(),
+        poems: poems.map((p) => ({
+          id: p.id,
+          title: p.title,
+          theme: p.theme,
+          feelings: p.feelings,
+          moodEffect: p.moodEffect,
+        })),
+      });
+      const resolved = results
+        .map((r) => {
+          const poem = poems.find((p) => p.id === r.poemId);
+          return poem ? { poem, note: r.note } : null;
+        })
+        .filter((x): x is { poem: PoemItem; note: string } => x !== null);
+      setMirrorMatches(resolved);
+    } finally {
+      setMirrorLoading(false);
+    }
+  };
 
   const feelingChips = useMemo(() => {
     const set = new Set<string>();
@@ -194,13 +230,26 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
             <div className="px-4 py-3 border-b border-[#DFA69E]/18 light:border-[#8A5C5A]/18 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <span className="font-sans text-[10px] tracking-[0.22em] uppercase block text-[#DFA69E] light:text-[#9A5B58]">
-                  Sanctuary Directory &middot; {filteredPoems.length} of {poems.length} Titles
+                  Sanctuary Directory &middot; {filteredPoems.length} of {poems.length} Titles &middot; {presenceCount} reading quietly
                 </span>
                 <h2 className="font-heading text-2xl sm:text-3xl font-normal leading-tight">
                   The Poetry Sanctuary
                 </h2>
               </div>
               <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMirrorOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-sans tracking-wider uppercase border cursor-pointer shrink-0 ${
+                    mirrorOpen
+                      ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                      : "border-[#DFA69E]/28 text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/28 light:text-[#5D4F52]"
+                  }`}
+                  title="Describe how tonight feels to match poem titles"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  Mood Mirror
+                </button>
                 <button
                   type="button"
                   onClick={onDrawOraclePoem}
@@ -276,6 +325,56 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                       </button>
                     ))}
                   </div>
+
+                  {/* Mood Mirror AI Concierge — Title-Only Match (#12) */}
+                  {mirrorOpen && (
+                    <div className="pt-2 border-t border-[#DFA69E]/14 light:border-[#8A5C5A]/14 space-y-2">
+                      <form
+                        onSubmit={(e) => void handleMoodMirrorSubmit(e)}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          maxLength={140}
+                          value={mirrorPrompt}
+                          onChange={(e) => setMirrorPrompt(e.target.value)}
+                          placeholder="How does tonight feel in one sentence?"
+                          className="flex-1 px-2.5 py-1.5 text-xs bg-black/30 border border-[#DFA69E]/28 text-[#F3E1D3] placeholder:text-[#CBB3AC]/60 light:bg-white light:border-[#8A5C5A]/28 light:text-[#1C1618]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={!mirrorPrompt.trim() || mirrorLoading}
+                          className="px-3 py-1.5 text-[10px] font-sans font-semibold uppercase tracking-wider bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] disabled:opacity-45 cursor-pointer shrink-0"
+                        >
+                          {mirrorLoading ? "Listening..." : "Match"}
+                        </button>
+                      </form>
+                      {mirrorMatches.length > 0 && (
+                        <div className="space-y-1">
+                          {mirrorMatches.map(({ poem, note }) => (
+                            <button
+                              key={poem.id}
+                              type="button"
+                              onClick={() => onSelectPoem(poem)}
+                              className="w-full px-2.5 py-1.5 text-left border border-[#DFA69E]/25 hover:border-[#DFA69E] bg-[#DFA69E]/8 light:border-[#8A5C5A]/25 light:bg-[#9A5B58]/8 cursor-pointer flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-heading text-base leading-tight truncate text-[#F3E1D3] light:text-[#1C1618]">
+                                  {poem.number}. {poem.title}
+                                </div>
+                                <div className="text-[10px] text-[#CBB3AC] light:text-[#5D4F52] truncate">
+                                  {note}
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58] shrink-0">
+                                Open
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {/* All Titles Grid — Titles Only (no excerpts) */}

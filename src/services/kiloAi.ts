@@ -25,6 +25,8 @@ export interface AiPoemAnalysis {
   dedication: string;
   excerpt: string;
   marginNote: string;
+  pacingNotes?: string;
+  estReadAloudSec?: number;
   stanzas?: string[][];
   modelUsed: string;
 }
@@ -115,6 +117,15 @@ function normalizeParsedAnalysis(
       ? aiStanzas
       : fallbackStanzas;
 
+  const wordTotal = finalStanzas.flat().join(" ").split(/\s+/).filter(Boolean).length;
+  const estReadAloudSec =
+    typeof parsed.estReadAloudSec === "number" && parsed.estReadAloudSec > 10
+      ? Math.round(parsed.estReadAloudSec)
+      : Math.max(25, Math.round(wordTotal * 0.65 + finalStanzas.length * 1.4));
+  const pacingNotes =
+    String(parsed.pacingNotes || "").trim() ||
+    `~${Math.max(1, Math.round(estReadAloudSec / 60))}m spoken cadence across ${finalStanzas.length} stanzas with quiet stanza-end breaths.`;
+
   return {
     title: safeTitle,
     theme: safeTheme,
@@ -125,6 +136,8 @@ function normalizeParsedAnalysis(
     dedication: safeDedication,
     excerpt: safeExcerpt,
     marginNote: safeMarginNote,
+    pacingNotes,
+    estReadAloudSec,
     stanzas: finalStanzas,
     modelUsed,
   };
@@ -170,6 +183,7 @@ export async function analyzePoemPdfWithKiloAI(params: {
   "dedication": "A poetic one-line dedication tailored to the poem",
   "excerpt": "A short, evocative 1-sentence literary summary (without spoiling the entire poem)",
   "marginNote": "2 to 3 insightful sentences about the poem's imagery, emotion, and quiet story",
+  "pacingNotes": "Brief read-aloud pacing & breath pause tip for this manuscript",
   "stanzas": [["line 1", "line 2"], ["stanza 2 line 1"]]
 }
 
@@ -371,4 +385,149 @@ Stanzas JSON: ${JSON.stringify(stanzas)}`;
     }
   }
   return null;
+}
+
+export async function matchPoemsByMoodPrompt(params: {
+  feelingPrompt: string;
+  poems: Array<{
+    id: string;
+    title: string;
+    theme: string;
+    feelings?: string[];
+    moodEffect: string;
+  }>;
+}): Promise<Array<{ poemId: string; note: string }>> {
+  const { feelingPrompt, poems } = params;
+  const q = feelingPrompt.trim();
+  if (!q || poems.length === 0) return [];
+
+  const catalog = poems.map((p) => ({
+    id: p.id,
+    title: p.title,
+    theme: p.theme,
+    feelings: p.feelings ?? [],
+    moodEffect: p.moodEffect,
+  }));
+
+  const prompt = `A reader shared what is on their heart tonight: "${q}".
+Select up to 3 matching poems strictly from this catalog (NEVER reveal poem lines, only provide a short poetic title-matching reason). Return ONLY valid JSON:
+{
+  "matches": [
+    { "poemId": "id", "note": "5-10 word gentle reason why this title fits" }
+  ]
+}
+
+Catalog: ${JSON.stringify(catalog)}`;
+
+  for (const model of KILO_FREE_MODELS) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 9000);
+    try {
+      const response = await fetch(KILO_CHAT_URL, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: "system",
+              content: "Return strictly raw JSON matching poem titles to a reader's mood.",
+            },
+            { role: "user", content: prompt },
+          ],
+          temperature: 0.3,
+          max_tokens: 450,
+        }),
+      });
+      if (!response.ok) continue;
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+      };
+      const content = data?.choices?.[0]?.message?.content;
+      if (!content) continue;
+      const parsed = extractJsonObject(content);
+      const arr = Array.isArray(parsed?.matches) ? parsed.matches : [];
+      const valid = arr
+        .map((m) => ({
+          poemId: String((m as Record<string, unknown>).poemId || ""),
+          note: String((m as Record<string, unknown>).note || "Chosen for your mood tonight"),
+        }))
+        .filter((m) => poems.some((p) => p.id === m.poemId))
+        .slice(0, 3);
+      if (valid.length > 0) return valid;
+    } catch {
+      // try next model
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+
+  // Deterministic keyword fallback if offline or gateway busy
+  const words = q.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  const scored = poems
+    .map((p) => {
+      const hay = `${p.title} ${p.theme} ${(p.feelings ?? []).join(" ")} ${p.moodEffect}`.toLowerCase();
+      const score = words.reduce((acc, w) => acc + (hay.includes(w) ? 1 : 0), 0);
+      return { p, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+
+  return scored.map(({ p }) => ({
+    poemId: p.id,
+    note: `Resonates with ${p.theme.toLowerCase()} & quiet reflection`,
+  }));
+}
+
+export async function adviseSequelWithKiloAI(params: {
+  currentTitle: string;
+  currentTheme: string;
+  currentFeelings: string[];
+  candidates: Array<{ id: string; number: string; title: string; theme: string }>;
+}): Promise<{ suggestedId: string; reason: string } | null> {
+  const { currentTitle, currentTheme, currentFeelings, candidates } = params;
+  if (!candidates.length) return null;
+
+  const prompt = `Pick the single best sequel poem from the catalog to follow "${currentTitle}" (theme: ${currentTheme}, feelings: ${currentFeelings.join(", ")}). Return ONLY JSON: {"suggestedId": "id", "reason": "short 1-sentence reason"}. Candidates: ${JSON.stringify(candidates)}`;
+
+  for (const model of KILO_FREE_MODELS) {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 9000);
+    try {
+      const response = await fetch(KILO_CHAT_URL, {
+        method: "POST",
+        signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.2,
+          max_tokens: 240,
+        }),
+      });
+      if (!response.ok) continue;
+      const data = (await response.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+      };
+      const content = data?.choices?.[0]?.message?.content;
+      if (!content) continue;
+      const parsed = extractJsonObject(content);
+      const id = String(parsed?.suggestedId || "");
+      if (candidates.some((c) => c.id === id)) {
+        return {
+          suggestedId: id,
+          reason: String(parsed?.reason || "Forms a natural emotional continuation."),
+        };
+      }
+    } catch {
+      // next model
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  }
+  return {
+    suggestedId: candidates[0].id,
+    reason: `Pairs cleanly with ${candidates[0].theme.toLowerCase()}.`,
+  };
 }

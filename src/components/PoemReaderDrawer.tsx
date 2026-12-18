@@ -3,27 +3,33 @@ import {
   ArrowRight,
   BookOpen,
   Bookmark,
+  Clock,
   Eye,
+  Feather,
   Flame,
   Heart,
   Highlighter,
   Languages,
+  Lock,
   Mail,
   MessageSquare,
   Pause,
   Play,
   Share2,
+  Shield,
   Sparkles,
   Volume2,
 } from "lucide-react";
 import {
   READER_PAPER_THEMES,
+  type ListenerNoteItem,
   type PoemItem,
   type PoemResonanceCounts,
   type ReaderPaperTheme,
   type WhisperItem,
 } from "../data/poems";
 import { PdfPoemViewer } from "./PdfPoemViewer";
+import { soundscape } from "../audio/SoundscapeEngine";
 
 export interface LineHighlight {
   poemId: string;
@@ -38,7 +44,9 @@ interface PoemReaderDrawerProps {
   isBookmarked: boolean;
   highlights: LineHighlight[];
   whispers: WhisperItem[];
+  listenerNotes: ListenerNoteItem[];
   resonances: PoemResonanceCounts;
+  previewToken?: string | null;
   onClose: () => void;
   onSelectPoem: (poem: PoemItem) => void;
   onToggleBookmark: (poemId: string) => void;
@@ -52,6 +60,13 @@ interface PoemReaderDrawerProps {
     message: string,
     resonanceTag: string
   ) => Promise<void>;
+  onLeaveListenerNote: (
+    poemId: string,
+    authorName: string,
+    voiceUsed: string,
+    note: string
+  ) => Promise<void>;
+  onVoicePlay?: (poemId: string, voiceKey: "whisper" | "baritone" | "storyteller") => void;
   onReact: (poemId: string, kind: keyof PoemResonanceCounts) => void;
 }
 
@@ -61,7 +76,9 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   isBookmarked,
   highlights,
   whispers,
+  listenerNotes,
   resonances,
+  previewToken,
   onClose,
   onSelectPoem,
   onToggleBookmark,
@@ -70,9 +87,11 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   onOpenQuoteCard,
   onOpenGiftModal,
   onLeaveWhisper,
+  onLeaveListenerNote,
+  onVoicePlay,
   onReact,
 }) => {
-  const [tab, setTab] = useState<"poem" | "notes" | "whispers">("poem");
+  const [tab, setTab] = useState<"poem" | "notes" | "listener" | "whispers">("poem");
   const [readMode, setReadMode] = useState<"self" | "aloud">("self");
   const [selfFormat, setSelfFormat] = useState<"pdf" | "verse">("pdf");
   const [paperTheme, setPaperTheme] = useState<ReaderPaperTheme>("obsidian");
@@ -86,22 +105,36 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
+  const [screenShielded, setScreenShielded] = useState(false);
+  const [privateJournal, setPrivateJournal] = useState("");
 
   // Burn-After-Reading ephemeral confession box (never saved anywhere)
   const [burnDraft, setBurnDraft] = useState("");
   const [burning, setBurning] = useState(false);
   const [burnedNotice, setBurnedNotice] = useState(false);
 
-  // 3-Voice Recitation state (with natural breath pauses & PDF auto-page turning)
+  // 3-Voice Recitation + Room Acoustics + Tempo + Sleep Timer
   const [voiceId, setVoiceId] = useState<"whisper" | "baritone" | "storyteller">(
     "whisper"
   );
+  const [roomProfile, setRoomProfile] = useState<"close" | "cathedral" | "radio">("close");
+  const [voiceTempo, setVoiceTempo] = useState(1.0);
+  const [sleepMinutes, setSleepMinutes] = useState<0 | 10 | 20 | 30>(0);
+  const [sleepEndsAt, setSleepEndsAt] = useState<number | null>(null);
+  const [justFinishedListening, setJustFinishedListening] = useState(false);
   const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [isReciting, setIsReciting] = useState(false);
   const [recitingStanza, setRecitingStanza] = useState<number | null>(null);
+  const [inBreathPause, setInBreathPause] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const reciteStopRef = useRef(false);
   const breathTimerRef = useRef<number | null>(null);
+
+  // Post-Listen Reader Note state
+  const [listenerName, setListenerName] = useState("");
+  const [listenerNoteDraft, setListenerNoteDraft] = useState("");
+  const [submittingListenerNote, setSubmittingListenerNote] = useState(false);
+  const [listenerNoteSavedMsg, setListenerNoteSavedMsg] = useState(false);
 
   // Whisper composer state
   const [whisperName, setWhisperName] = useState("");
@@ -120,6 +153,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     }
     setIsReciting(false);
     setRecitingStanza(null);
+    setInBreathPause(false);
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       window.speechSynthesis.cancel();
     }
@@ -151,11 +185,66 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     setBurnDraft("");
     setBurning(false);
     setBurnedNotice(false);
+    setJustFinishedListening(false);
+    setListenerNoteSavedMsg(false);
+    if (poem) {
+      try {
+        setPrivateJournal(
+          window.localStorage.getItem(`unspoken-private-journal-${poem.id}`) || ""
+        );
+      } catch {
+        setPrivateJournal("");
+      }
+    }
     stopRecitation();
     return () => {
       stopRecitation();
     };
   }, [poem?.id, poem?.pdfUrl]);
+
+  // Anti-Screenshot & Focus Blur Shield
+  useEffect(() => {
+    if (!poem) return;
+    const onBlurOrHide = () => {
+      if (document.hidden || !document.hasFocus()) {
+        setScreenShielded(true);
+      }
+    };
+    const onKeyCapture = (e: KeyboardEvent) => {
+      if (
+        e.key === "PrintScreen" ||
+        ((e.metaKey || e.ctrlKey) &&
+          (e.key.toLowerCase() === "p" ||
+            e.key.toLowerCase() === "s" ||
+            (e.shiftKey && ["3", "4", "5", "s"].includes(e.key.toLowerCase()))))
+      ) {
+        e.preventDefault();
+        setScreenShielded(true);
+      }
+    };
+    window.addEventListener("blur", onBlurOrHide);
+    document.addEventListener("visibilitychange", onBlurOrHide);
+    window.addEventListener("keydown", onKeyCapture);
+    return () => {
+      window.removeEventListener("blur", onBlurOrHide);
+      document.removeEventListener("visibilitychange", onBlurOrHide);
+      window.removeEventListener("keydown", onKeyCapture);
+    };
+  }, [poem]);
+
+  // Sleep timer countdown & soft fade-out
+  useEffect(() => {
+    if (!sleepEndsAt) return;
+    const t = window.setInterval(() => {
+      if (Date.now() >= sleepEndsAt) {
+        stopRecitation();
+        soundscape.fadeOutForSleep();
+        setSleepEndsAt(null);
+        setSleepMinutes(0);
+      }
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [sleepEndsAt]);
 
   useEffect(() => {
     if (!inkReveal || !poem) {
@@ -177,7 +266,10 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   }, [inkReveal, poem]);
 
   const publishAtMs = poem?.publishAt ? Date.parse(poem.publishAt) : NaN;
-  const isScheduledLocked = !Number.isNaN(publishAtMs) && publishAtMs > countdownNow;
+  const isSecretUnlocked =
+    Boolean(poem?.previewSecret) && previewToken === poem?.previewSecret;
+  const isScheduledLocked =
+    !isSecretUnlocked && !Number.isNaN(publishAtMs) && publishAtMs > countdownNow;
 
   useEffect(() => {
     if (!isScheduledLocked) return;
@@ -279,15 +371,21 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     const profile =
       voiceProfiles.find((p) => p.id === activeProfileId) ?? voiceProfiles[0];
     setReadMode("aloud");
+    setJustFinishedListening(false);
+    onVoicePlay?.(poem.id, activeProfileId);
 
     if (poem.audioUrl && !overrideVoiceId) {
       if (isReciting) return;
       if (!audioRef.current) {
         audioRef.current = new Audio(poem.audioUrl);
-        audioRef.current.onended = () => setIsReciting(false);
+        audioRef.current.onended = () => {
+          setIsReciting(false);
+          setJustFinishedListening(true);
+        };
       } else if (audioRef.current.src !== poem.audioUrl) {
         audioRef.current.src = poem.audioUrl;
       }
+      audioRef.current.playbackRate = voiceTempo;
       setIsReciting(true);
       void audioRef.current.play();
       return;
@@ -300,16 +398,27 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     window.speechSynthesis.cancel();
 
     const selectedTtsVoice = pickSystemVoice(activeProfileId);
+    const roomRateMult = roomProfile === "cathedral" ? 0.92 : roomProfile === "radio" ? 1.02 : 1;
+    const roomPitchMult = roomProfile === "cathedral" ? 0.94 : roomProfile === "radio" ? 0.98 : 1;
+    const pauseMs = roomProfile === "cathedral" ? 560 : roomProfile === "radio" ? 260 : 340;
 
     const speakStanza = (idx: number) => {
-      if (reciteStopRef.current || idx >= activeStanzas.length) {
+      if (reciteStopRef.current) {
         setIsReciting(false);
         setRecitingStanza(null);
+        setInBreathPause(false);
         return;
       }
+      if (idx >= activeStanzas.length) {
+        setIsReciting(false);
+        setRecitingStanza(null);
+        setInBreathPause(false);
+        setJustFinishedListening(true);
+        return;
+      }
+      setInBreathPause(false);
       setRecitingStanza(idx);
       setFocusedStanza(idx);
-      // Add subtle breath pacing around commas/em-dashes and stanza boundaries
       const phrased = activeStanzas[idx]
         .join(" ... ")
         .replace(/—/g, ", ... ");
@@ -317,18 +426,20 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
       if (selectedTtsVoice) {
         utterance.voice = selectedTtsVoice;
       }
-      utterance.rate = profile.rate;
-      utterance.pitch = profile.pitch;
+      utterance.rate = Number((profile.rate * voiceTempo * roomRateMult).toFixed(2));
+      utterance.pitch = Number((profile.pitch * roomPitchMult).toFixed(2));
       utterance.onend = () => {
         if (!reciteStopRef.current) {
+          setInBreathPause(true);
           breathTimerRef.current = window.setTimeout(() => {
             speakStanza(idx + 1);
-          }, 320);
+          }, pauseMs);
         }
       };
       utterance.onerror = () => {
         setIsReciting(false);
         setRecitingStanza(null);
+        setInBreathPause(false);
       };
       window.speechSynthesis.speak(utterance);
     };
@@ -348,6 +459,34 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   const handleSelectSelfRead = () => {
     setReadMode("self");
     stopRecitation();
+  };
+
+  const handleSelectSleepTimer = (mins: 0 | 10 | 20 | 30) => {
+    setSleepMinutes(mins);
+    setSleepEndsAt(mins > 0 ? Date.now() + mins * 60_000 : null);
+  };
+
+  const handleListenerNoteSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!listenerNoteDraft.trim() || submittingListenerNote) return;
+    setSubmittingListenerNote(true);
+    try {
+      const voiceLabel =
+        voiceProfiles.find((v) => v.id === voiceId)?.label ?? "Midnight Whisper";
+      await onLeaveListenerNote(
+        poem.id,
+        listenerName.trim() || "Anonymous Listener",
+        voiceLabel,
+        listenerNoteDraft.trim()
+      );
+      setListenerNoteDraft("");
+      setJustFinishedListening(false);
+      setListenerNoteSavedMsg(true);
+      setTab("listener");
+      window.setTimeout(() => setListenerNoteSavedMsg(false), 3000);
+    } finally {
+      setSubmittingListenerNote(false);
+    }
   };
 
   const handleReleaseToEmbers = (e: React.FormEvent) => {
@@ -461,12 +600,19 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                 : poem.title}
             </h2>
 
-            {/* Calligraphic Audio Waveform while Read Aloud is active */}
+            {/* Calligraphic Audio Waveform + Breath & Silence Pulse while Read Aloud is active */}
             {isReciting && (
               <div
                 className="mt-1.5 flex items-center gap-1 h-4"
                 aria-label="Spoken recitation waveform"
               >
+                <span
+                  className={`w-2 h-2 rounded-full mr-1 transition-all duration-500 ${
+                    inBreathPause ? "scale-150 opacity-50" : "scale-100 opacity-100"
+                  }`}
+                  style={{ backgroundColor: paper.accent }}
+                  title={inBreathPause ? "Breath pause" : "Reciting"}
+                />
                 {[0.4, 0.85, 0.55, 1, 0.65, 0.9, 0.45, 0.75, 0.5].map(
                   (h, i) => (
                     <span
@@ -485,7 +631,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                   className="ml-2 font-sans text-[11px] tracking-wider uppercase"
                   style={{ color: paper.accent }}
                 >
-                  Reading Aloud
+                  {inBreathPause ? "Pause..." : "Reading Aloud"}
                 </span>
               </div>
             )}
@@ -538,7 +684,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
           </div>
         </div>
 
-        {/* Reading Choice: Read Yourself vs Read Aloud + 3 Voice Selector */}
+        {/* Reading Choice: Read Yourself vs Read Aloud + 3 Voice Selector + Acoustics/Tempo/Sleep */}
         {!isScheduledLocked && (
           <div className="mt-3 space-y-2">
             <div className="grid grid-cols-2 gap-1.5">
@@ -616,6 +762,122 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                 );
               })}
             </div>
+
+            {/* Acoustic Room Profile + Pace + Sleep Timer when Read Aloud active */}
+            {readMode === "aloud" && (
+              <div
+                className="pt-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] font-sans border-t"
+                style={{ borderColor: paper.border, color: paper.muted }}
+              >
+                <div className="flex items-center gap-1">
+                  {(
+                    [
+                      ["close", "Close Whisper"],
+                      ["cathedral", "Cathedral"],
+                      ["radio", "Midnight Radio"],
+                    ] as const
+                  ).map(([rk, rLabel]) => (
+                    <button
+                      key={rk}
+                      type="button"
+                      onClick={() => setRoomProfile(rk)}
+                      className="px-1.5 py-0.5 uppercase border cursor-pointer"
+                      style={
+                        roomProfile === rk
+                          ? { borderColor: paper.accent, color: paper.accent }
+                          : { borderColor: paper.border }
+                      }
+                    >
+                      {rLabel}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setVoiceTempo((t) =>
+                        t < 0.9 ? 1.0 : t < 1.05 ? 1.15 : 0.8
+                      )
+                    }
+                    className="px-1.5 py-0.5 border font-mono cursor-pointer"
+                    style={{ borderColor: paper.border, color: paper.accent }}
+                    title="Voice pace"
+                  >
+                    {voiceTempo.toFixed(2)}x
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSelectSleepTimer(
+                        sleepMinutes === 0
+                          ? 10
+                          : sleepMinutes === 10
+                            ? 20
+                            : sleepMinutes === 20
+                              ? 30
+                              : 0
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 border uppercase cursor-pointer"
+                    style={{
+                      borderColor: sleepMinutes > 0 ? paper.accent : paper.border,
+                      color: sleepMinutes > 0 ? paper.accent : paper.muted,
+                    }}
+                    title="Sleep timer (fades voice & ambient audio gently)"
+                  >
+                    <Clock className="w-2.5 h-2.5" />
+                    {sleepMinutes > 0 ? `${sleepMinutes}m` : "Sleep"}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Post-Listen Reader Reflection Invitation Banner */}
+        {!isScheduledLocked && justFinishedListening && (
+          <div
+            className="mt-2.5 p-3 border space-y-2"
+            style={{ borderColor: paper.accent, backgroundColor: `${paper.accent}14` }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="font-sans text-[10px] uppercase tracking-wider font-semibold"
+                style={{ color: paper.accent }}
+              >
+                You finished listening &middot; Leave a quiet note
+              </span>
+              <button
+                type="button"
+                onClick={() => setJustFinishedListening(false)}
+                className="text-[10px] uppercase opacity-75 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => void handleListenerNoteSubmit(e)}
+              className="flex flex-col sm:flex-row gap-1.5"
+            >
+              <input
+                type="text"
+                value={listenerNoteDraft}
+                onChange={(e) => setListenerNoteDraft(e.target.value)}
+                maxLength={280}
+                placeholder="How did this poem sound or make you feel?"
+                className="flex-1 px-2.5 py-1.5 text-xs bg-black/30 border text-inherit"
+                style={{ borderColor: paper.border }}
+              />
+              <button
+                type="submit"
+                disabled={!listenerNoteDraft.trim() || submittingListenerNote}
+                className="px-3 py-1.5 text-[11px] font-sans font-semibold uppercase tracking-wider cursor-pointer disabled:opacity-45 shrink-0"
+                style={{ backgroundColor: paper.accent, color: paper.bg }}
+              >
+                {submittingListenerNote ? "Saving..." : "Post Note"}
+              </button>
+            </form>
           </div>
         )}
 
@@ -625,7 +887,8 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
             {(
               [
                 ["poem", poem.pdfUrl ? "Manuscript" : "Poem"],
-                ["notes", "Margin Note"],
+                ["listener", `Notes (${listenerNotes.length})`],
+                ["notes", "Margin"],
                 ["whispers", `Whispers (${whispers.length})`],
               ] as const
             ).map(([id, label]) => (
@@ -633,7 +896,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className="px-2.5 py-1 text-[11px] font-sans tracking-wider uppercase cursor-pointer border transition-colors"
+                className="px-2 py-1 text-[11px] font-sans tracking-wider uppercase cursor-pointer border transition-colors"
                 style={
                   tab === id
                     ? {
@@ -702,6 +965,26 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
         </div>
       </div>
 
+      {screenShielded && (
+        <div
+          className="p-4 border-b flex items-center justify-between gap-3 text-xs font-sans"
+          style={{ borderColor: paper.accent, backgroundColor: `${paper.accent}18` }}
+        >
+          <span className="inline-flex items-center gap-2">
+            <Shield className="w-4 h-4 shrink-0" style={{ color: paper.accent }} />
+            Manuscript veiled while window lost focus.
+          </span>
+          <button
+            type="button"
+            onClick={() => setScreenShielded(false)}
+            className="px-2.5 py-1 uppercase font-semibold cursor-pointer shrink-0"
+            style={{ backgroundColor: paper.accent, color: paper.bg }}
+          >
+            Resume Reading
+          </button>
+        </div>
+      )}
+
       {/* Scheduled Midnight Release Lock Screen */}
       {isScheduledLocked ? (
         <div className="flex-1 flex flex-col items-center justify-center px-6 py-10 text-center space-y-3">
@@ -742,6 +1025,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                 pdfUrl={poem.pdfUrl}
                 title={poem.title}
                 controlledPage={controlledPdfPage}
+                shielded={screenShielded}
               />
             </div>
           )}
@@ -827,7 +1111,9 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
               </div>
 
               <div
-                className="px-5 py-5 overflow-y-auto flex-1 space-y-6 select-none"
+                className={`px-5 py-5 overflow-y-auto flex-1 space-y-6 select-none transition-all duration-300 ${
+                  screenShielded ? "blur-md opacity-40" : ""
+                }`}
                 onCopy={(e) => e.preventDefault()}
                 onCut={(e) => e.preventDefault()}
               >
@@ -849,13 +1135,19 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                     return (
                       <div
                         key={sIdx}
-                        onClick={() => setFocusedStanza(sIdx)}
+                        onClick={() => {
+                          setFocusedStanza(sIdx);
+                          if (isReciting) {
+                            startRecitation(voiceId, sIdx);
+                          }
+                        }}
+                        title={isReciting ? "Tap stanza to jump recitation here" : undefined}
                         className={`group relative transition-opacity duration-300 cursor-pointer space-y-1 ${
                           dimmed ? "opacity-30 hover:opacity-75" : "opacity-100"
-                        } ${isActive && recitingStanza === sIdx ? "pl-3 border-l" : ""}`}
+                        } ${isActive && recitingStanza === sIdx ? "pl-3 border-l-2" : ""}`}
                         style={
                           isActive && recitingStanza === sIdx
-                            ? { borderColor: paper.accent }
+                            ? { borderColor: paper.accent, backgroundColor: `${paper.accent}0e` }
                             : undefined
                         }
                       >
@@ -1008,11 +1300,27 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                   </div>
                 )}
 
-                {/* Quiet Emotional Resonance Bar */}
+                {/* Quiet Emotional Resonance Bar + Most-Highlighted Line Echo */}
                 <div
-                  className="pt-4 border-t space-y-2"
+                  className="pt-4 border-t space-y-2.5"
                   style={{ borderColor: paper.border }}
                 >
+                  {poem.topHighlightedLine && (
+                    <div
+                      className="p-2.5 border text-xs space-y-1"
+                      style={{ borderColor: paper.border, backgroundColor: `${paper.accent}10` }}
+                    >
+                      <span
+                        className="font-sans text-[10px] uppercase tracking-wider block"
+                        style={{ color: paper.accent }}
+                      >
+                        Echoing Line Among Readers
+                      </span>
+                      <p className="font-heading italic text-sm">
+                        &ldquo;{poem.topHighlightedLine}&rdquo;
+                      </p>
+                    </div>
+                  )}
                   <p
                     className="font-sans text-[11px] tracking-[0.18em] uppercase"
                     style={{ color: paper.muted }}
@@ -1092,6 +1400,95 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
             </>
           )}
 
+          {tab === "listener" && (
+            <div className="px-5 py-4 overflow-y-auto flex-1 space-y-4">
+              <form
+                onSubmit={(e) => void handleListenerNoteSubmit(e)}
+                className="space-y-2.5"
+              >
+                <div
+                  className="flex items-center justify-between gap-2 text-xs tracking-wider uppercase"
+                  style={{ color: paper.accent }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Feather className="w-3.5 h-3.5" />
+                    Post-Listen Reader Note
+                  </span>
+                  {listenerNoteSavedMsg && (
+                    <span className="text-[10px]">Saved inside sanctuary</span>
+                  )}
+                </div>
+                <p className="text-xs" style={{ color: paper.muted }}>
+                  Finished listening or reading? Leave a thoughtful note for other visitors who open this piece.
+                </p>
+                <input
+                  type="text"
+                  value={listenerName}
+                  onChange={(e) => setListenerName(e.target.value)}
+                  placeholder="Your name or Anonymous Listener"
+                  maxLength={48}
+                  className="w-full px-3 py-1.5 text-xs bg-black/20 border text-inherit"
+                  style={{ borderColor: paper.border }}
+                />
+                <textarea
+                  value={listenerNoteDraft}
+                  onChange={(e) => setListenerNoteDraft(e.target.value)}
+                  placeholder="Share how this poem sounded or stayed with you after listening..."
+                  maxLength={280}
+                  rows={2}
+                  className="w-full px-3 py-2 text-xs bg-black/20 border text-inherit resize-none"
+                  style={{ borderColor: paper.border }}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px]" style={{ color: paper.muted }}>
+                    Voice context: {voiceProfiles.find((v) => v.id === voiceId)?.label}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={submittingListenerNote || !listenerNoteDraft.trim()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-semibold tracking-wider uppercase disabled:opacity-45 cursor-pointer"
+                    style={{ backgroundColor: paper.accent, color: paper.bg }}
+                  >
+                    <Feather className="w-3 h-3" />
+                    {submittingListenerNote ? "Posting..." : "Leave Note"}
+                  </button>
+                </div>
+              </form>
+
+              <div
+                className="pt-3 border-t space-y-3"
+                style={{ borderColor: paper.border }}
+              >
+                {listenerNotes.length === 0 ? (
+                  <p className="text-xs" style={{ color: paper.muted }}>
+                    No post-listen notes left yet. Press Read Aloud or finish reading to leave the first listener reflection.
+                  </p>
+                ) : (
+                  listenerNotes.map((ln) => (
+                    <div
+                      key={ln.id}
+                      className="py-2.5 border-b space-y-1"
+                      style={{ borderColor: paper.border }}
+                    >
+                      <div
+                        className="flex items-center justify-between text-[11px]"
+                        style={{ color: paper.muted }}
+                      >
+                        <span style={{ color: paper.accent }} className="font-medium">
+                          {ln.authorName}
+                        </span>
+                        <span>Heard in {ln.voiceUsed}</span>
+                      </div>
+                      <p className="font-heading italic text-base leading-snug">
+                        “{ln.note}”
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
           {tab === "notes" && (
             <div className="px-5 py-5 overflow-y-auto flex-1 space-y-5 select-none">
               <div
@@ -1125,6 +1522,43 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                   ))}
                 </div>
               )}
+
+              {/* Private In-Site Margin Journal (Stored strictly in browser localStorage) */}
+              <div
+                className="pt-4 border-t space-y-2"
+                style={{ borderColor: paper.border }}
+              >
+                <div
+                  className="flex items-center justify-between text-xs uppercase tracking-wider"
+                  style={{ color: paper.accent }}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Lock className="w-3.5 h-3.5" />
+                    Your Private Margin Journal
+                  </span>
+                  <span className="text-[10px] opacity-75">Private on device</span>
+                </div>
+                <textarea
+                  rows={3}
+                  value={privateJournal}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setPrivateJournal(next);
+                    try {
+                      window.localStorage.setItem(
+                        `unspoken-private-journal-${poem.id}`,
+                        next
+                      );
+                    } catch {
+                      // ignore quota
+                    }
+                  }}
+                  placeholder="Write private thoughts beside this poem (never leaves your browser)..."
+                  className="w-full p-2.5 text-xs bg-black/20 border text-inherit resize-none"
+                  style={{ borderColor: paper.border }}
+                />
+              </div>
+
               <div
                 className="pt-4 border-t space-y-2"
                 style={{ borderColor: paper.border }}

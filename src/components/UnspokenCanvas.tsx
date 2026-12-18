@@ -10,6 +10,7 @@ interface UnspokenCanvasProps {
   poems: PoemItem[];
   whisperCounts: Record<string, number>;
   candleWarmth: number;
+  presenceCount: number;
   theme: "dark" | "light";
   moodEffect: MoodEffect;
   qualityTier: QualityTier;
@@ -28,9 +29,9 @@ interface UnspokenCanvasProps {
     screenPos?: { x: number; y: number }
   ) => void;
   onStudyArtifactSelect: (artifactId: StudyArtifact["id"]) => void;
-  onCandleCycle: (warmth: number) => void;
+  onCandleCycle: (warmth: number, previousWarmth: number) => void;
   onHeroBookFlip: () => void;
-  onSpatialPanChange: (pan: number) => void;
+  onSpatialBalanceChange: (pan: number, nearAlcoveWeight: number) => void;
   onContextLostChange: (lost: boolean) => void;
   onReady: () => void;
 }
@@ -40,6 +41,7 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   poems,
   whisperCounts,
   candleWarmth,
+  presenceCount,
   theme,
   moodEffect,
   qualityTier,
@@ -54,7 +56,7 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   onStudyArtifactSelect,
   onCandleCycle,
   onHeroBookFlip,
-  onSpatialPanChange,
+  onSpatialBalanceChange,
   onContextLostChange,
   onReady,
 }) => {
@@ -67,7 +69,7 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
     onStudyArtifactSelect,
     onCandleCycle,
     onHeroBookFlip,
-    onSpatialPanChange,
+    onSpatialBalanceChange,
     onContextLostChange,
     onReady,
   });
@@ -80,7 +82,7 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
     onStudyArtifactSelect,
     onCandleCycle,
     onHeroBookFlip,
-    onSpatialPanChange,
+    onSpatialBalanceChange,
     onContextLostChange,
     onReady,
   };
@@ -99,10 +101,10 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
           callbacksRef.current.onStudyArtifactHover(id, pos),
         onStudyArtifactSelect: (id) =>
           callbacksRef.current.onStudyArtifactSelect(id),
-        onCandleCycle: (w) => callbacksRef.current.onCandleCycle(w),
+        onCandleCycle: (w, prev) => callbacksRef.current.onCandleCycle(w, prev),
         onHeroBookFlip: () => callbacksRef.current.onHeroBookFlip(),
-        onSpatialPanChange: (pan) =>
-          callbacksRef.current.onSpatialPanChange(pan),
+        onSpatialBalanceChange: (pan, near) =>
+          callbacksRef.current.onSpatialBalanceChange(pan, near),
         onContextLostChange: (lost) =>
           callbacksRef.current.onContextLostChange(lost),
         onReady: () => callbacksRef.current.onReady(),
@@ -147,6 +149,10 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   useEffect(() => {
     sceneRef.current?.setCandleWarmth(candleWarmth);
   }, [candleWarmth, sceneRef]);
+
+  useEffect(() => {
+    sceneRef.current?.setPresenceCount(presenceCount);
+  }, [presenceCount, sceneRef]);
 
   useEffect(() => {
     sceneRef.current?.setVolumeWing(activeWing);
