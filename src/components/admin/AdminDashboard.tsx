@@ -9,11 +9,10 @@ import {
   Database,
   Edit3,
   FileText,
-  Image,
   MessageSquare,
-  Music,
   Plus,
   Shield,
+  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -27,6 +26,7 @@ import type {
 } from "../../data/poems";
 import { extractPdfPoemData } from "../../lib/pdfTools";
 import { isSupabaseConfigured } from "../../lib/supabase";
+import { analyzePoemPdfWithKiloAI } from "../../services/kiloAi";
 import {
   seedStarterPoemsToSupabase,
   uploadMediaFile,
@@ -121,16 +121,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [stanzasText, setStanzasText] = useState("");
   const [translationText, setTranslationText] = useState("");
   const [saving, setSaving] = useState(false);
-  const [uploadingKind, setUploadingKind] = useState<
-    "pdf" | "audio" | "cover" | null
+  const [pdfBusyStage, setPdfBusyStage] = useState<
+    "extracting" | "analyzing" | null
   >(null);
+  const [aiStatusNote, setAiStatusNote] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
   const [copiedHardening, setCopiedHardening] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 3200);
+    window.setTimeout(() => setToast(null), 3500);
   };
 
   const totalResonances = useMemo(() => {
@@ -168,6 +169,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEditingPoem(blank);
     setStanzasText("");
     setTranslationText("");
+    setAiStatusNote(null);
     setNavTab("compose");
   };
 
@@ -179,71 +181,104 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         ? poem.translationStanzas.map((s) => s.join("\n")).join("\n\n")
         : ""
     );
+    setAiStatusNote(null);
     setNavTab("compose");
+  };
+
+  const runAiFill = async (params: {
+    rawText: string;
+    titleSuggestion: string;
+    fallbackStanzas: string[][];
+    readTime?: string;
+    pdfUrl?: string;
+    pageCount?: number;
+  }) => {
+    setPdfBusyStage("analyzing");
+    try {
+      const ai = await analyzePoemPdfWithKiloAI({
+        rawText: params.rawText,
+        titleSuggestion: params.titleSuggestion,
+        fallbackStanzas: params.fallbackStanzas,
+      });
+      const resolvedStanzas = ai.stanzas?.length
+        ? ai.stanzas
+        : params.fallbackStanzas;
+      const joined = resolvedStanzas.map((s) => s.join("\n")).join("\n\n");
+
+      setStanzasText(joined);
+      setEditingPoem((prev) => ({
+        ...prev,
+        title: ai.title,
+        theme: ai.theme,
+        volume: ai.volume,
+        moodEffect: ai.moodEffect,
+        layoutStyle: ai.layoutStyle,
+        dedication: ai.dedication,
+        excerpt: ai.excerpt,
+        marginNote: ai.marginNote,
+        stanzas: resolvedStanzas,
+        time: params.readTime ?? prev.time,
+        pdfUrl: params.pdfUrl ?? prev.pdfUrl,
+      }));
+
+      const pageNote = params.pageCount
+        ? `${params.pageCount} page${params.pageCount > 1 ? "s" : ""} read`
+        : "Poem analyzed";
+
+      if (ai.modelUsed === "local-fallback") {
+        setAiStatusNote(
+          `${pageNote} · PDF verses extracted locally. Review fields and push to sanctuary.`
+        );
+      } else {
+        setAiStatusNote(
+          `${pageNote} · Auto-filled by Kilo AI (${ai.modelUsed}). Review and click Push to Sanctuary.`
+        );
+      }
+      showToast("AI finished reading your PDF and filled all poem fields.");
+    } finally {
+      setPdfBusyStage(null);
+    }
   };
 
   const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadingKind("pdf");
+    setPdfBusyStage("extracting");
+    setAiStatusNote(null);
     try {
       const [extracted, uploaded] = await Promise.all([
         extractPdfPoemData(file),
         uploadMediaFile(file, "pdfs"),
       ]);
-      const joinedStanzas = extracted.stanzas
-        .map((s) => s.join("\n"))
-        .join("\n\n");
+
       setEditingPoem((prev) => ({
         ...prev,
-        title: prev.title.trim() ? prev.title : extracted.titleSuggestion,
+        title: extracted.titleSuggestion,
         time: extracted.readTime,
         pdfUrl: uploaded.url,
       }));
-      if (!stanzasText.trim()) {
-        setStanzasText(joinedStanzas);
+
+      if (!extracted.rawText.trim()) {
+        setPdfBusyStage(null);
+        setAiStatusNote(
+          "PDF attached, though no selectable text was found inside it (it may be an image scan). Paste poem lines below for Read Aloud & AI fill."
+        );
+        showToast("PDF attached (scanned image PDF detected).");
+        return;
       }
-      showToast(
-        uploaded.warning
-          ? `PDF loaded (${extracted.pageCount}p) · ${uploaded.warning}`
-          : `PDF uploaded (${extracted.pageCount} page${extracted.pageCount > 1 ? "s" : ""}) & Read-Aloud script extracted`
-      );
+
+      await runAiFill({
+        rawText: extracted.rawText,
+        titleSuggestion: extracted.titleSuggestion,
+        fallbackStanzas: extracted.stanzas,
+        readTime: extracted.readTime,
+        pdfUrl: uploaded.url,
+        pageCount: extracted.pageCount,
+      });
     } catch (err) {
+      setPdfBusyStage(null);
       showToast(err instanceof Error ? err.message : "Could not read PDF");
     } finally {
-      setUploadingKind(null);
-      e.target.value = "";
-    }
-  };
-
-  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingKind("audio");
-    try {
-      const uploaded = await uploadMediaFile(file, "audio");
-      setEditingPoem((prev) => ({ ...prev, audioUrl: uploaded.url }));
-      showToast(uploaded.warning || "Recitation audio attached.");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Audio upload failed");
-    } finally {
-      setUploadingKind(null);
-      e.target.value = "";
-    }
-  };
-
-  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingKind("cover");
-    try {
-      const uploaded = await uploadMediaFile(file, "covers");
-      setEditingPoem((prev) => ({ ...prev, coverImageUrl: uploaded.url }));
-      showToast(uploaded.warning || "Cover artwork attached.");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "Cover upload failed");
-    } finally {
-      setUploadingKind(null);
       e.target.value = "";
     }
   };
@@ -612,10 +647,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <h2 className="text-base font-semibold text-white">
                         {poems.some((p) => p.id === editingPoem.id)
                           ? `Editing "${editingPoem.title}"`
-                          : "Upload PDF or Compose Poem"}
+                          : "Upload Poem PDF (AI Auto-Fill)"}
                       </h2>
                       <p className="text-xs text-[#8e95a2] mt-0.5">
-                        Upload a PDF to auto-extract Read-Aloud verses while displaying the original PDF manuscript in 3D.
+                        Just upload your poem PDF — AI reads the full manuscript, fills every field automatically, and prepares the 3-voice Read Aloud track.
                       </p>
                     </div>
                     <button
@@ -627,55 +662,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </button>
                   </div>
 
-                  {/* Direct Media Dropzone Strip (PDF, Audio, Cover) */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 p-3.5 bg-[#111217] border border-[#2c3235] rounded-sm">
-                    <label className="flex flex-col gap-1.5 p-2.5 border border-dashed border-[#3871dc]/60 hover:border-[#3871dc] rounded-sm cursor-pointer text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-white">
-                        <FileText className="w-3.5 h-3.5 text-[#3871dc]" />
-                        {uploadingKind === "pdf" ? "Extracting PDF..." : "Upload Poem PDF"}
-                      </span>
-                      <span className="text-[11px] text-[#8e95a2] truncate">
-                        {editingPoem.pdfUrl ? "PDF attached ✓" : "Auto-extracts verses"}
+                  {/* Single Streamlined PDF Dropzone */}
+                  <div className="mb-5 space-y-3">
+                    <label className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 border border-dashed border-[#3871dc]/70 hover:border-[#3871dc] bg-[#111217] rounded-sm cursor-pointer transition-colors">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-sm bg-[#3871dc]/15 border border-[#3871dc]/40 flex items-center justify-center shrink-0">
+                          <FileText className="w-5 h-5 text-[#3871dc]" />
+                        </div>
+                        <div>
+                          <div className="text-sm font-medium text-white">
+                            {pdfBusyStage === "extracting"
+                              ? "Reading PDF pages..."
+                              : pdfBusyStage === "analyzing"
+                                ? "AI is analyzing the whole poem & filling fields..."
+                                : editingPoem.pdfUrl
+                                  ? "PDF Uploaded — Click to replace PDF"
+                                  : "Upload Poem PDF (Only file needed)"}
+                          </div>
+                          <div className="text-xs text-[#8e95a2]">
+                            {editingPoem.pdfUrl
+                              ? "Original PDF manuscript ready for 3D viewer + 3 Read Aloud voices"
+                              : "Supports single or multi-page poem PDFs · No audio or cover upload required"}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="px-3 py-1.5 text-xs font-medium bg-[#3871dc] text-white rounded-sm shrink-0">
+                        {pdfBusyStage ? "Working..." : "Choose PDF"}
                       </span>
                       <input
                         type="file"
                         accept="application/pdf,.pdf"
+                        disabled={pdfBusyStage !== null}
                         onChange={(e) => void handlePdfUpload(e)}
                         className="hidden"
                       />
                     </label>
 
-                    <label className="flex flex-col gap-1.5 p-2.5 border border-dashed border-[#2c3235] hover:border-[#FF9830] rounded-sm cursor-pointer text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-white">
-                        <Music className="w-3.5 h-3.5 text-[#FF9830]" />
-                        {uploadingKind === "audio" ? "Uploading Audio..." : "Upload Recitation Audio"}
-                      </span>
-                      <span className="text-[11px] text-[#8e95a2] truncate">
-                        {editingPoem.audioUrl ? "Audio attached ✓" : "MP3 / WAV / M4A"}
-                      </span>
-                      <input
-                        type="file"
-                        accept="audio/*"
-                        onChange={(e) => void handleAudioUpload(e)}
-                        className="hidden"
-                      />
-                    </label>
-
-                    <label className="flex flex-col gap-1.5 p-2.5 border border-dashed border-[#2c3235] hover:border-[#73bf69] rounded-sm cursor-pointer text-xs">
-                      <span className="inline-flex items-center gap-1.5 font-medium text-white">
-                        <Image className="w-3.5 h-3.5 text-[#73bf69]" />
-                        {uploadingKind === "cover" ? "Uploading Cover..." : "Upload Cover Art"}
-                      </span>
-                      <span className="text-[11px] text-[#8e95a2] truncate">
-                        {editingPoem.coverImageUrl ? "Cover attached ✓" : "PNG / JPG / WebP"}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => void handleCoverUpload(e)}
-                        className="hidden"
-                      />
-                    </label>
+                    {aiStatusNote && (
+                      <div className="px-3.5 py-2.5 bg-[#111217] border border-[#FF9830]/40 text-xs text-[#ccccdc] flex items-center justify-between gap-3 rounded-sm">
+                        <span className="flex items-center gap-2">
+                          <Sparkles className="w-4 h-4 text-[#FF9830] shrink-0" />
+                          <span>{aiStatusNote}</span>
+                        </span>
+                        {stanzasText.trim() && (
+                          <button
+                            type="button"
+                            disabled={pdfBusyStage !== null}
+                            onClick={() =>
+                              void runAiFill({
+                                rawText: stanzasText,
+                                titleSuggestion: editingPoem.title || "Untitled Poem",
+                                fallbackStanzas: parseStanzas(stanzasText),
+                              })
+                            }
+                            className="px-2.5 py-1 text-[11px] border border-[#FF9830]/50 text-[#FF9830] hover:bg-[#FF9830]/10 rounded-sm cursor-pointer whitespace-nowrap"
+                          >
+                            Re-analyze
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
@@ -926,10 +972,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div className="flex items-center justify-end gap-3 pt-2">
                       <button
                         type="submit"
-                        disabled={saving}
+                        disabled={saving || pdfBusyStage !== null}
                         className="px-5 py-2 text-xs font-medium bg-[#3871dc] hover:bg-[#4980e8] text-white rounded-sm cursor-pointer disabled:opacity-60"
                       >
-                        {saving ? "Publishing..." : "Publish to Sanctuary"}
+                        {saving ? "Pushing to Sanctuary..." : "Push to Sanctuary"}
                       </button>
                     </div>
                   </form>

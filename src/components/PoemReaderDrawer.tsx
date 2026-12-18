@@ -85,7 +85,11 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   const [noteDraft, setNoteDraft] = useState("");
   const [countdownNow, setCountdownNow] = useState(() => Date.now());
 
-  // Recitation state (Audio URL or synchronized Web Speech API)
+  // 3-Voice Recitation state (uses extracted PDF stanzas via Web Speech API)
+  const [voiceId, setVoiceId] = useState<"whisper" | "baritone" | "storyteller">(
+    "whisper"
+  );
+  const [systemVoices, setSystemVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [isReciting, setIsReciting] = useState(false);
   const [recitingStanza, setRecitingStanza] = useState<number | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -112,6 +116,19 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
       audioRef.current.currentTime = 0;
     }
   };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices();
+      if (list.length > 0) setSystemVoices(list);
+    };
+    loadVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", loadVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener("voiceschanged", loadVoices);
+    };
+  }, []);
 
   useEffect(() => {
     setFocusedStanza(0);
@@ -180,11 +197,63 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   const prevPoem = poems[(currentIdx - 1 + poems.length) % poems.length] ?? poem;
   const nextPoem = poems[(currentIdx + 1) % poems.length] ?? poem;
 
-  const startRecitation = () => {
-    setReadMode("aloud");
-    if (isReciting) return;
+  const voiceProfiles = [
+    {
+      id: "whisper" as const,
+      label: "Midnight Whisper",
+      hint: "Soft & Intimate",
+      rate: 0.84,
+      pitch: 1.06,
+      prefer: ["samantha", "aria", "jenny", "karen", "victoria", "natural", "female"],
+    },
+    {
+      id: "baritone" as const,
+      label: "Velvet Baritone",
+      hint: "Deep & Slow",
+      rate: 0.78,
+      pitch: 0.8,
+      prefer: ["daniel", "guy", "andrew", "david", "alex", "ryan", "male"],
+    },
+    {
+      id: "storyteller" as const,
+      label: "Classic Storyteller",
+      hint: "Warm & Cadenced",
+      rate: 0.92,
+      pitch: 0.95,
+      prefer: ["moira", "olivia", "serena", "libby", "ava", "fiona", "uk"],
+    },
+  ];
 
-    if (poem.audioUrl) {
+  const pickSystemVoice = (profileId: "whisper" | "baritone" | "storyteller") => {
+    const english = systemVoices.filter((v) =>
+      v.lang.toLowerCase().startsWith("en")
+    );
+    const pool = english.length > 0 ? english : systemVoices;
+    if (pool.length === 0) return null;
+
+    const profile =
+      voiceProfiles.find((p) => p.id === profileId) ?? voiceProfiles[0];
+    for (const kw of profile.prefer) {
+      const match = pool.find((v) => v.name.toLowerCase().includes(kw));
+      if (match) return match;
+    }
+
+    const fallbackIdx =
+      profileId === "whisper" ? 0 : profileId === "baritone" ? 1 : 2;
+    return pool[fallbackIdx % pool.length] ?? pool[0];
+  };
+
+  const startRecitation = (
+    overrideVoiceId?: "whisper" | "baritone" | "storyteller",
+    startIdx = 0
+  ) => {
+    const activeProfileId = overrideVoiceId ?? voiceId;
+    const profile =
+      voiceProfiles.find((p) => p.id === activeProfileId) ?? voiceProfiles[0];
+    setReadMode("aloud");
+
+    if (poem.audioUrl && !overrideVoiceId) {
+      if (isReciting) return;
       if (!audioRef.current) {
         audioRef.current = new Audio(poem.audioUrl);
         audioRef.current.onended = () => setIsReciting(false);
@@ -202,6 +271,8 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     setIsReciting(true);
     window.speechSynthesis.cancel();
 
+    const selectedTtsVoice = pickSystemVoice(activeProfileId);
+
     const speakStanza = (idx: number) => {
       if (reciteStopRef.current || idx >= activeStanzas.length) {
         setIsReciting(false);
@@ -213,8 +284,11 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
       const utterance = new SpeechSynthesisUtterance(
         activeStanzas[idx].join(". ")
       );
-      utterance.rate = 0.86;
-      utterance.pitch = 0.94;
+      if (selectedTtsVoice) {
+        utterance.voice = selectedTtsVoice;
+      }
+      utterance.rate = profile.rate;
+      utterance.pitch = profile.pitch;
       utterance.onend = () => {
         if (!reciteStopRef.current) {
           speakStanza(idx + 1);
@@ -227,7 +301,16 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
       window.speechSynthesis.speak(utterance);
     };
 
-    speakStanza(0);
+    speakStanza(startIdx);
+  };
+
+  const handleSelectVoice = (nextVoice: "whisper" | "baritone" | "storyteller") => {
+    setVoiceId(nextVoice);
+    if (isReciting) {
+      startRecitation(nextVoice, recitingStanza ?? focusedStanza);
+    } else {
+      startRecitation(nextVoice, focusedStanza);
+    }
   };
 
   const handleSelectSelfRead = () => {
@@ -395,40 +478,70 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
           </div>
         </div>
 
-        {/* Reading Choice: Read Yourself vs Read Aloud */}
+        {/* Reading Choice: Read Yourself vs Read Aloud + 3 Voice Selector */}
         {!isScheduledLocked && (
-          <div className="mt-3 grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={handleSelectSelfRead}
-              className={`py-1.5 px-3 text-xs font-sans tracking-wider uppercase border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                readMode === "self"
-                  ? "border-[#DFA69E] bg-[#DFA69E] text-[#0E090B] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58] light:text-[#FBF7F2]"
-                  : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              Read Yourself {poem.pdfUrl ? "(PDF)" : ""}
-            </button>
-            <button
-              type="button"
-              onClick={() => (isReciting ? stopRecitation() : startRecitation())}
-              className={`py-1.5 px-3 text-xs font-sans tracking-wider uppercase border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                isReciting || readMode === "aloud"
-                  ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58]/15 light:text-[#9A5B58]"
-                  : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
-              }`}
-            >
-              {isReciting ? (
-                <>
-                  <Pause className="w-3.5 h-3.5" /> Pause Reading
-                </>
-              ) : (
-                <>
-                  <Play className="w-3.5 h-3.5" /> Read Aloud
-                </>
-              )}
-            </button>
+          <div className="mt-3 space-y-2">
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={handleSelectSelfRead}
+                className={`py-1.5 px-3 text-xs font-sans tracking-wider uppercase border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  readMode === "self"
+                    ? "border-[#DFA69E] bg-[#DFA69E] text-[#0E090B] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                    : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+                }`}
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                Read Yourself {poem.pdfUrl ? "(PDF)" : ""}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  isReciting ? stopRecitation() : startRecitation()
+                }
+                className={`py-1.5 px-3 text-xs font-sans tracking-wider uppercase border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                  isReciting || readMode === "aloud"
+                    ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58]/15 light:text-[#9A5B58]"
+                    : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+                }`}
+              >
+                {isReciting ? (
+                  <>
+                    <Pause className="w-3.5 h-3.5" /> Pause Reading
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-3.5 h-3.5" /> Read Aloud
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* 3 Selectable Read-Aloud Voices */}
+            <div className="grid grid-cols-3 gap-1">
+              {voiceProfiles.map((vp) => {
+                const selected = voiceId === vp.id;
+                return (
+                  <button
+                    key={vp.id}
+                    type="button"
+                    onClick={() => handleSelectVoice(vp.id)}
+                    className={`px-2 py-1.5 border text-left transition-colors cursor-pointer ${
+                      selected
+                        ? "border-[#DFA69E] bg-[#DFA69E]/15 text-[#F3E1D3] light:border-[#9A5B58] light:bg-[#9A5B58]/12 light:text-[#1C1618]"
+                        : "border-[#DFA69E]/18 text-[#CBB3AC] hover:border-[#DFA69E]/45 light:border-[#8A5C5A]/20 light:text-[#5D4F52]"
+                    }`}
+                  >
+                    <div className="font-sans text-[10px] font-semibold uppercase tracking-wider truncate text-[#DFA69E] light:text-[#9A5B58]">
+                      {vp.label}
+                    </div>
+                    <div className="font-sans text-[10px] opacity-80 truncate">
+                      {vp.hint}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
@@ -504,6 +617,11 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
         <>
           {tab === "poem" && poem.pdfUrl && selfFormat === "pdf" && (
             <div className="flex-1 overflow-hidden flex flex-col">
+              {recitingStanza !== null && activeStanzas[recitingStanza] && (
+                <div className="px-4 py-2.5 border-b border-[#DFA69E]/20 bg-[#DFA69E]/10 light:border-[#8A5C5A]/20 light:bg-[#9A5B58]/10 text-xs font-heading italic leading-snug">
+                  {activeStanzas[recitingStanza].join(" · ")}
+                </div>
+              )}
               <PdfPoemViewer pdfUrl={poem.pdfUrl} title={poem.title} />
             </div>
           )}
