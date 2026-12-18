@@ -267,13 +267,13 @@ export function createParchmentBase(
   ctx.strokeRect(44, 48, width - 88, height - 96);
 }
 
-export function createHeroSpreadPageTexture(
+export function paintHeroSpreadPageCanvas(
+  canvas: HTMLCanvasElement,
   side: "left" | "right",
-  maxAniso: number
-): THREE.CanvasTexture {
+  poem?: PoemItem
+) {
   const width = 768;
   const height = 1024;
-  const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d")!;
@@ -284,70 +284,111 @@ export function createHeroSpreadPageTexture(
   if (side === "left") {
     ctx.fillStyle = "#8a6d70";
     ctx.font = '500 18px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText("PROLOGUE", width / 2, 220);
+    ctx.fillText(
+      poem ? poem.volume.toUpperCase() : "PROLOGUE",
+      width / 2,
+      210
+    );
 
     ctx.fillStyle = "#2b2523";
-    ctx.font = 'italic 400 42px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText("“Some feelings only", width / 2, 370);
-    ctx.fillText("make sense in words.”", width / 2, 428);
+    ctx.font = 'italic 400 38px "Cormorant Garamond", Georgia, serif';
+    const quoteText = poem
+      ? `“${poem.excerpt}”`
+      : "“Some feelings only make sense in words.”";
+    const quoteLines = wrapLines(ctx, quoteText, width - 190);
+    quoteLines.slice(0, 4).forEach((line, idx) => {
+      ctx.fillText(line, width / 2, 345 + idx * 48);
+    });
 
+    const ruleY = 365 + Math.min(4, quoteLines.length) * 48;
     ctx.strokeStyle = "rgba(184,149,152,0.55)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(width / 2 - 60, 488);
-    ctx.lineTo(width / 2 + 60, 488);
+    ctx.moveTo(width / 2 - 60, ruleY);
+    ctx.lineTo(width / 2 + 60, ruleY);
     ctx.stroke();
 
     ctx.fillStyle = "#5c5350";
-    ctx.font = '400 24px "Cormorant Garamond", Georgia, serif';
-    const note =
-      "A personal anthology of quiet confessions, midnight vigils, and unwritten letters gathered inside a living study.";
+    ctx.font = 'italic 400 24px "Cormorant Garamond", Georgia, serif';
+    const note = poem
+      ? poem.dedication
+      : "A personal anthology of quiet confessions, midnight vigils, and unwritten letters gathered inside a living study.";
     const lines = wrapLines(ctx, note, width - 220);
     lines.forEach((line, idx) => {
-      ctx.fillText(line, width / 2, 560 + idx * 38);
+      ctx.fillText(line, width / 2, ruleY + 60 + idx * 36);
     });
 
     ctx.fillStyle = "#8a6d70";
     ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText("CALVIN SELASSIE", width / 2, 860);
+    ctx.fillText("CALVIN SELASSIE", width / 2, 870);
   } else {
     ctx.fillStyle = "#8a6d70";
     ctx.font = 'italic 500 26px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText("I.  Opening Verse", width / 2, 160);
+    ctx.fillText(
+      poem ? `${poem.number}.  ${poem.theme}` : "I.  Opening Verse",
+      width / 2,
+      155
+    );
 
     ctx.fillStyle = "#1b1918";
-    ctx.font = '500 46px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText("The Unspoken", width / 2, 232);
+    ctx.font = '500 44px "Cormorant Garamond", Georgia, serif';
+    const titleLines = wrapLines(
+      ctx,
+      poem ? poem.title : "The Unspoken",
+      width - 170
+    );
+    titleLines.slice(0, 2).forEach((line, idx) => {
+      ctx.fillText(line, width / 2, 224 + idx * 52);
+    });
 
+    const ruleY = 250 + Math.min(2, titleLines.length) * 52;
     ctx.strokeStyle = "rgba(184,149,152,0.55)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(width / 2 - 80, 272);
-    ctx.lineTo(width / 2 + 80, 272);
+    ctx.moveTo(width / 2 - 80, ruleY);
+    ctx.lineTo(width / 2 + 80, ruleY);
     ctx.stroke();
+
+    // Subtle ink quill flourish at rule center
+    ctx.fillStyle = "#b89598";
+    ctx.beginPath();
+    ctx.arc(width / 2, ruleY, 3.5, 0, Math.PI * 2);
+    ctx.fill();
 
     ctx.textAlign = "left";
     ctx.fillStyle = "#2b2523";
-    ctx.font = '400 26px "Cormorant Garamond", Georgia, serif';
-    const verse = [
-      "What is left unsaid echoes louder",
-      "than any confession whispered in the dark—",
-      "it waits inside the folded margin,",
-      "a lantern trembling in the quiet study.",
-      "",
-      "Turn the page, and step inside",
-      "the chambers where each verse lives.",
-    ];
-    verse.forEach((line, i) => {
-      ctx.fillText(line, 118, 360 + i * 48);
+    ctx.font = '400 25px "Cormorant Garamond", Georgia, serif';
+    const linesToDraw = poem
+      ? poem.stanzas.flatMap((stanza, idx) =>
+          idx === 0 ? stanza : ["", ...stanza]
+        ).slice(0, 10)
+      : [
+          "What is left unsaid echoes louder",
+          "than any confession whispered in the dark—",
+          "it waits inside the folded margin,",
+          "a lantern trembling in the quiet study.",
+          "",
+          "Turn the page, and step inside",
+          "the chambers where each verse lives.",
+        ];
+    linesToDraw.forEach((line, i) => {
+      ctx.fillText(line, 106, ruleY + 72 + i * 44);
     });
 
     ctx.textAlign = "center";
     ctx.fillStyle = "#8a6d70";
     ctx.font = '400 18px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText("— 1 —", width / 2, 920);
+    ctx.fillText(poem ? `— ${poem.number} —` : "— 1 —", width / 2, 926);
   }
+}
 
+export function createHeroSpreadPageTexture(
+  side: "left" | "right",
+  maxAniso: number,
+  poem?: PoemItem
+): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  paintHeroSpreadPageCanvas(canvas, side, poem);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = maxAniso;

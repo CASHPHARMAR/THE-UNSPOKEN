@@ -30,7 +30,7 @@ export const Nav: React.FC<NavProps> = ({
   };
 
   return (
-    <header className="fixed top-0 left-0 right-0 z-40 bg-[#0B080A]/90 border-b border-[#DFA69E]/18">
+    <header className="fixed top-0 left-0 right-0 z-40 bg-[#0B080A]/92 border-b border-[#DFA69E]/18 light:bg-[#F4EDE4]/92 light:border-[#8A5C5A]/20 transition-colors duration-300">
       <nav
         className="max-w-7xl mx-auto px-6 sm:px-8 h-16 sm:h-18 flex items-center justify-between gap-8"
         aria-label="Main Navigation"
@@ -39,7 +39,7 @@ export const Nav: React.FC<NavProps> = ({
         <button
           type="button"
           onClick={() => handleLinkClick(0)}
-          className="font-heading text-xl sm:text-2xl font-medium tracking-[0.16em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 text-[#F3E1D3] hover:text-[#DFA69E] cursor-pointer"
+          className="font-heading text-xl sm:text-2xl font-medium tracking-[0.16em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 text-[#F3E1D3] hover:text-[#DFA69E] light:text-[#1C1618] light:hover:text-[#9A5B58] cursor-pointer"
           aria-label="The Unspoken - Return to Prologue"
         >
           The Unspoken
@@ -56,8 +56,8 @@ export const Nav: React.FC<NavProps> = ({
                 onClick={() => handleLinkClick(item.progress)}
                 className={`font-sans text-xs tracking-[0.18em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer pb-0.5 border-b ${
                   isActive
-                    ? "text-[#DFA69E] border-[#DFA69E]"
-                    : "text-[#CBB3AC] border-transparent hover:text-[#DFA69E]"
+                    ? "text-[#DFA69E] border-[#DFA69E] light:text-[#9A5B58] light:border-[#9A5B58]"
+                    : "text-[#CBB3AC] border-transparent hover:text-[#DFA69E] light:text-[#5D4F52] light:hover:text-[#9A5B58]"
                 }`}
               >
                 {item.label}
@@ -67,7 +67,7 @@ export const Nav: React.FC<NavProps> = ({
           <button
             type="button"
             onClick={onOpenGuidelines}
-            className="font-sans text-xs tracking-[0.18em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer pb-0.5 border-b border-transparent text-[#CBB3AC] hover:text-[#DFA69E]"
+            className="font-sans text-xs tracking-[0.18em] uppercase whitespace-nowrap shrink-0 transition-colors duration-200 cursor-pointer pb-0.5 border-b border-transparent text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] light:hover:text-[#9A5B58]"
           >
             Guidelines
           </button>
@@ -78,7 +78,7 @@ export const Nav: React.FC<NavProps> = ({
           <button
             type="button"
             onClick={() => handleLinkClick(0.6)}
-            className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-sans font-semibold tracking-wider uppercase whitespace-nowrap shrink-0 bg-[#DFA69E] hover:bg-[#e8b9b1] text-[#0E090B] transition-colors duration-200 cursor-pointer"
+            className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-sans font-semibold tracking-wider uppercase whitespace-nowrap shrink-0 bg-[#DFA69E] hover:bg-[#e8b9b1] text-[#0E090B] light:bg-[#9A5B58] light:hover:bg-[#824B48] light:text-[#FBF7F2] transition-colors duration-200 cursor-pointer"
           >
             Explore Poems
           </button>
@@ -86,7 +86,7 @@ export const Nav: React.FC<NavProps> = ({
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
-            className="md:hidden p-2 text-[#F3E1D3] hover:text-[#DFA69E] transition-colors duration-200 cursor-pointer"
+            className="md:hidden p-2 text-[#F3E1D3] hover:text-[#DFA69E] light:text-[#1C1618] light:hover:text-[#9A5B58] transition-colors duration-200 cursor-pointer"
             aria-label="Toggle navigation menu"
             aria-expanded={mobileMenuOpen}
           >
@@ -117,14 +117,16 @@ export const Nav: React.FC<NavProps> = ({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden px-6 pt-3 pb-6 space-y-3 border-b bg-[#0B080A] border-[#DFA69E]/20 text-[#F3E1D3]">
+        <div className="md:hidden px-6 pt-3 pb-6 space-y-3 border-b bg-[#0B080A] border-[#DFA69E]/20 text-[#F3E1D3] light:bg-[#F4EDE4] light:border-[#8A5C5A]/20 light:text-[#1C1618]">
           {navItems.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => handleLinkClick(item.progress)}
               className={`block w-full text-left py-2 text-sm font-sans tracking-widest uppercase transition-colors ${
-                activeSection === item.id ? "text-[#DFA69E]" : "text-[#CBB3AC]"
+                activeSection === item.id
+                  ? "text-[#DFA69E] light:text-[#9A5B58]"
+                  : "text-[#CBB3AC] light:text-[#5D4F52]"
               }`}
             >
               {item.label}
@@ -136,7 +138,7 @@ export const Nav: React.FC<NavProps> = ({
               setMobileMenuOpen(false);
               onOpenGuidelines();
             }}
-            className="block w-full text-left py-2 text-sm font-sans tracking-widest uppercase text-[#CBB3AC] hover:text-[#DFA69E]"
+            className="block w-full text-left py-2 text-sm font-sans tracking-widest uppercase text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] light:hover:text-[#9A5B58]"
           >
             Guidelines
           </button>

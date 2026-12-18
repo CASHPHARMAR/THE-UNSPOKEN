@@ -1,14 +1,17 @@
 import * as THREE from "three";
+import type { PoemItem } from "../../data/poems";
 import {
   createGildedEdgeTexture,
   createHeroSpreadPageTexture,
   createLeatherCoverTextures,
+  paintHeroSpreadPageCanvas,
 } from "../proceduralTextures";
 import type { UnspokenMaterials } from "../materials";
 
 export interface HeroBookController {
   group: THREE.Group;
-  setOpenProgress: (progress: number, elapsed: number) => void;
+  setOpenProgress: (progress: number, elapsed: number, delta?: number) => void;
+  setFeaturedPoem: (poem: PoemItem, animateFlip?: boolean) => void;
   dispose: () => void;
 }
 
@@ -39,13 +42,16 @@ function createBeveledBoardGeometry(
     steps: 1,
   });
 
-  // Normalize UVs to [0..1] across X and Y for cover texture mapping
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
-    uv.setXY(i, THREE.MathUtils.clamp(x / width, 0, 1), THREE.MathUtils.clamp(y / height, 0, 1));
+    uv.setXY(
+      i,
+      THREE.MathUtils.clamp(x / width, 0, 1),
+      THREE.MathUtils.clamp(y / height, 0, 1)
+    );
   }
   uv.needsUpdate = true;
   return geo;
@@ -58,7 +64,6 @@ function createCurvedPageGeometry(
   segY = 4
 ): THREE.PlaneGeometry {
   const geo = new THREE.PlaneGeometry(width, height, segX, segY);
-  // Shift pivot to left spine edge (x = 0)
   geo.translate(width / 2, 0, 0);
   return geo;
 }
@@ -132,7 +137,7 @@ export function createHeroBook(
 
   const geometries: THREE.BufferGeometry[] = [];
 
-  // 1. Back cover board (centered vertically around y=0, spine at x=0)
+  // 1. Back cover board
   const boardGeo = createBeveledBoardGeometry(bookW, bookH, coverThick, 0.008);
   boardGeo.translate(0, -bookH / 2, 0);
   geometries.push(boardGeo);
@@ -162,10 +167,15 @@ export function createHeroBook(
   spineMesh.receiveShadow = true;
   bookPivot.add(spineMesh);
 
-  const ribGeo = new THREE.TorusGeometry(spineRadius + 0.008, 0.016, 10, 20, Math.PI);
+  const ribGeo = new THREE.TorusGeometry(
+    spineRadius + 0.008,
+    0.016,
+    10,
+    20,
+    Math.PI
+  );
   geometries.push(ribGeo);
-  const ribOffsets = [-0.68, -0.24, 0.24, 0.68];
-  for (const ry of ribOffsets) {
+  for (const ry of [-0.68, -0.24, 0.24, 0.68]) {
     const rib = new THREE.Mesh(ribGeo, mats.roseBronze);
     rib.position.set(0.01, ry, 0);
     rib.rotation.x = Math.PI / 2;
@@ -173,7 +183,7 @@ export function createHeroBook(
     bookPivot.add(rib);
   }
 
-  // 3. Right gilded page block (lower stack)
+  // 3. Right gilded page block
   const blockW = bookW - 0.06;
   const blockH = bookH - 0.08;
   const rightBlockGeo = new THREE.BoxGeometry(blockW, blockH, blockThick * 0.52);
@@ -186,7 +196,7 @@ export function createHeroBook(
   rightBlock.receiveShadow = true;
   bookPivot.add(rightBlock);
 
-  // 4. Right opened page sheet (gently curved)
+  // 4. Right opened page sheet
   const pageW = blockW - 0.01;
   const pageH = blockH - 0.01;
   const rightPageGeo = createCurvedPageGeometry(pageW, pageH, 20, 4);
@@ -194,8 +204,7 @@ export function createHeroBook(
   for (let i = 0; i < rPos.count; i++) {
     const x = rPos.getX(i);
     const t = x / pageW;
-    const arch = Math.sin(t * Math.PI) * 0.045;
-    rPos.setZ(i, arch);
+    rPos.setZ(i, Math.sin(t * Math.PI) * 0.045);
   }
   rightPageGeo.computeVertexNormals();
   geometries.push(rightPageGeo);
@@ -205,7 +214,7 @@ export function createHeroBook(
   rightPage.receiveShadow = true;
   bookPivot.add(rightPage);
 
-  // 5. Front cover hinge group (rotates open around spine at x=0)
+  // 5. Front cover hinge group
   const frontHinge = new THREE.Group();
   frontHinge.position.set(0, 0, 0);
   bookPivot.add(frontHinge);
@@ -216,7 +225,6 @@ export function createHeroBook(
   frontCover.receiveShadow = true;
   frontHinge.add(frontCover);
 
-  // Inner endpaper lining
   const endpaperGeo = new THREE.PlaneGeometry(blockW, blockH);
   geometries.push(endpaperGeo);
   const frontEndpaper = new THREE.Mesh(endpaperGeo, endpaperMat);
@@ -224,18 +232,24 @@ export function createHeroBook(
   frontEndpaper.rotation.y = Math.PI;
   frontHinge.add(frontEndpaper);
 
-  // Brass corner protectors on front cover
   const cornerGeo = new THREE.BoxGeometry(0.11, 0.11, coverThick + 0.022);
   geometries.push(cornerGeo);
   const topCorner = new THREE.Mesh(cornerGeo, mats.roseBronze);
-  topCorner.position.set(bookW - 0.04, bookH / 2 - 0.04, blockThick / 2 + coverThick * 0.6);
+  topCorner.position.set(
+    bookW - 0.04,
+    bookH / 2 - 0.04,
+    blockThick / 2 + coverThick * 0.6
+  );
   frontHinge.add(topCorner);
 
   const botCorner = new THREE.Mesh(cornerGeo, mats.roseBronze);
-  botCorner.position.set(bookW - 0.04, -bookH / 2 + 0.04, blockThick / 2 + coverThick * 0.6);
+  botCorner.position.set(
+    bookW - 0.04,
+    -bookH / 2 + 0.04,
+    blockThick / 2 + coverThick * 0.6
+  );
   frontHinge.add(botCorner);
 
-  // Left gilded page block attached to front hinge when opened
   const leftBlockGeo = new THREE.BoxGeometry(blockW, blockH, blockThick * 0.42);
   leftBlockGeo.translate(blockW / 2 + 0.02, 0, 0);
   geometries.push(leftBlockGeo);
@@ -245,27 +259,23 @@ export function createHeroBook(
   leftBlock.receiveShadow = true;
   frontHinge.add(leftBlock);
 
-  // Left spread page surface (faces viewer when frontHinge rotates -165 deg)
   const leftPageGeo = createCurvedPageGeometry(pageW, pageH, 20, 4);
   const lPos = leftPageGeo.attributes.position;
   for (let i = 0; i < lPos.count; i++) {
     const x = lPos.getX(i);
     const t = x / pageW;
-    const arch = -Math.sin(t * Math.PI) * 0.045;
-    lPos.setZ(i, arch);
+    lPos.setZ(i, -Math.sin(t * Math.PI) * 0.045);
   }
   leftPageGeo.computeVertexNormals();
   geometries.push(leftPageGeo);
 
   const leftPage = new THREE.Mesh(leftPageGeo, leftPageMat);
-  leftPage.position.set(0.02, 0, 0.002);
-  leftPage.rotation.y = Math.PI; // Flip face so UV reads right-side up when open
-  // Re-orient leftPage local X to extend along +X of frontHinge:
+  leftPage.rotation.y = Math.PI;
   leftPage.position.set(0.02 + pageW, 0, -0.005);
   leftPage.receiveShadow = true;
   frontHinge.add(leftPage);
 
-  // 6. Animated turning parchment sheets (3 dynamic curved pages)
+  // 6. Animated turning parchment sheets (3 scroll-driven + 1 interactive flip sheet)
   const turningSheets: {
     pivot: THREE.Group;
     geo: THREE.PlaneGeometry;
@@ -290,7 +300,23 @@ export function createHeroBook(
     turningSheets.push({ pivot: sheetPivot, geo: sheetGeo, basePositions });
   }
 
-  // 7. Satin ribbon bookmark extending from bottom spine
+  // Dedicated interactive page-turn sheet
+  const interactivePivot = new THREE.Group();
+  interactivePivot.position.set(0.02, 0, 0.042);
+  interactivePivot.visible = false;
+  bookPivot.add(interactivePivot);
+  const interactiveGeo = createCurvedPageGeometry(pageW, pageH, 24, 4);
+  geometries.push(interactiveGeo);
+  const interactiveBase = new Float32Array(
+    interactiveGeo.attributes.position.array as Float32Array
+  );
+  const interactiveMesh = new THREE.Mesh(interactiveGeo, turningPageMat);
+  interactiveMesh.castShadow = true;
+  interactivePivot.add(interactiveMesh);
+
+  let interactiveFlipT = -1; // -1 inactive, 0..1 active
+
+  // 7. Satin ribbon bookmark
   const ribbonCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.02, -0.2, 0.03),
     new THREE.Vector3(0.18, -0.95, 0.09),
@@ -304,26 +330,41 @@ export function createHeroBook(
   ribbonMesh.castShadow = true;
   bookPivot.add(ribbonMesh);
 
-  // Center book when closed vs open
-  const setOpenProgress = (progress: number, elapsed: number) => {
+  const setFeaturedPoem = (poem: PoemItem, animateFlip = true) => {
+    paintHeroSpreadPageCanvas(
+      leftSpreadTex.image as HTMLCanvasElement,
+      "left",
+      poem
+    );
+    leftSpreadTex.needsUpdate = true;
+
+    paintHeroSpreadPageCanvas(
+      rightSpreadTex.image as HTMLCanvasElement,
+      "right",
+      poem
+    );
+    rightSpreadTex.needsUpdate = true;
+
+    if (animateFlip) {
+      interactiveFlipT = 0;
+    }
+  };
+
+  const setOpenProgress = (progress: number, elapsed: number, delta = 0.016) => {
     const p = THREE.MathUtils.clamp(progress, 0, 1);
     const openEase = THREE.MathUtils.smoothstep(p, 0.08, 0.85);
 
-    // Front cover opens from 0 (closed) to -Math.PI * 0.92 (open spread)
     frontHinge.rotation.y = -openEase * Math.PI * 0.91;
-
-    // Book shifts from centered cover (x = -bookW/2) to centered spine (x = 0) as it opens
     bookPivot.position.x = THREE.MathUtils.lerp(-bookW * 0.5, 0.0, openEase);
 
-    // Gentle floating levitation & exhibition tilt
     const hoverBob = Math.sin(elapsed * 1.15) * 0.045;
     bookPivot.position.y = 1.32 + hoverBob;
     bookPivot.rotation.x = THREE.MathUtils.lerp(-0.18, -0.34, openEase);
     bookPivot.rotation.y =
-      THREE.MathUtils.lerp(-0.28, 0.06, openEase) + Math.sin(elapsed * 0.55) * 0.035;
+      THREE.MathUtils.lerp(-0.28, 0.06, openEase) +
+      Math.sin(elapsed * 0.55) * 0.035;
     bookPivot.rotation.z = THREE.MathUtils.lerp(0.04, 0.0, openEase);
 
-    // Animate 3 turning sheets in sequence
     turningSheets.forEach((sheet, idx) => {
       const start = 0.22 + idx * 0.16;
       const end = start + 0.34;
@@ -333,7 +374,6 @@ export function createHeroBook(
       sheet.pivot.rotation.y = -smoothT * Math.PI * 0.9;
       sheet.pivot.visible = localT > 0.005 && localT < 0.995;
 
-      // Apply organic curl to vertices during turn
       const curlAmp = Math.sin(smoothT * Math.PI) * 0.26;
       const pos = sheet.geo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -346,6 +386,28 @@ export function createHeroBook(
       pos.needsUpdate = true;
       sheet.geo.computeVertexNormals();
     });
+
+    // Interactive page-turn animation
+    if (interactiveFlipT >= 0) {
+      interactiveFlipT += delta * 1.45;
+      if (interactiveFlipT >= 1) {
+        interactiveFlipT = -1;
+        interactivePivot.visible = false;
+      } else {
+        const smoothT = THREE.MathUtils.smoothstep(interactiveFlipT, 0, 1);
+        interactivePivot.visible = true;
+        interactivePivot.rotation.y = -smoothT * Math.PI * 0.9;
+        const curlAmp = Math.sin(smoothT * Math.PI) * 0.28;
+        const pos = interactiveGeo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const bx = interactiveBase[i * 3];
+          const bz = interactiveBase[i * 3 + 2];
+          pos.setZ(i, bz + Math.sin((bx / pageW) * Math.PI * 1.1) * curlAmp);
+        }
+        pos.needsUpdate = true;
+        interactiveGeo.computeVertexNormals();
+      }
+    }
   };
 
   setOpenProgress(0, 0);
@@ -365,5 +427,5 @@ export function createHeroBook(
     rightSpreadTex.dispose();
   };
 
-  return { group, setOpenProgress, dispose };
+  return { group, setOpenProgress, setFeaturedPoem, dispose };
 }

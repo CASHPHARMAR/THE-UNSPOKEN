@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { MoodEffect, StudyArtifact } from "../../data/poems";
 import {
   createColophonTexture,
   createContactShadowTexture,
@@ -9,7 +10,8 @@ export interface SanctuaryEnvironmentHandle {
   group: THREE.Group;
   deskFocusPosition: THREE.Vector3;
   deskCameraPosition: THREE.Vector3;
-  update: (elapsed: number) => void;
+  studyProxies: THREE.Mesh[];
+  update: (elapsed: number, mood: MoodEffect) => void;
   dispose: () => void;
 }
 
@@ -21,6 +23,7 @@ export function createSanctuaryEnvironment(
   const geometries: THREE.BufferGeometry[] = [];
   const localMaterials: THREE.Material[] = [];
   const localTextures: THREE.Texture[] = [];
+  const studyProxies: THREE.Mesh[] = [];
 
   const shadowTex = createContactShadowTexture();
   localTextures.push(shadowTex);
@@ -41,9 +44,8 @@ export function createSanctuaryEnvironment(
   floorMesh.receiveShadow = true;
   group.add(floorMesh);
 
-  // Subtle inlaid brass sanctuary compass rings on floor (offset +0.015 to avoid Z-fighting)
-  const ringRadii = [3.1, 7.6, 12.2];
-  for (const r of ringRadii) {
+  // Subtle inlaid brass sanctuary compass rings on floor
+  for (const r of [3.1, 7.6, 12.2]) {
     const ringGeo = new THREE.RingGeometry(r, r + 0.035, 96);
     ringGeo.rotateX(-Math.PI / 2);
     geometries.push(ringGeo);
@@ -65,7 +67,6 @@ export function createSanctuaryEnvironment(
   const daisGeo = new THREE.LatheGeometry(daisPoints, 48);
   geometries.push(daisGeo);
   const daisMesh = new THREE.Mesh(daisGeo, mats.travertineAccent);
-  daisMesh.position.set(0, 0, 0);
   daisMesh.receiveShadow = true;
   daisMesh.castShadow = true;
   group.add(daisMesh);
@@ -77,7 +78,7 @@ export function createSanctuaryEnvironment(
   heroShadow.position.set(0, 0.252, 0);
   group.add(heroShadow);
 
-  // 3. Architectural Colonnade Pillars in the Sanctuary Perimeter
+  // 3. Architectural Colonnade Pillars
   const pillarCount = 10;
   const colonnadeRadius = 15.5;
   const colBaseGeo = new THREE.CylinderGeometry(0.46, 0.56, 0.45, 16);
@@ -113,7 +114,6 @@ export function createSanctuaryEnvironment(
 
     group.add(pillarGroup);
 
-    // Connect adjacent pillars with graceful architectural arches
     if (i % 2 === 0) {
       const nextAngle = ((i + 1) / pillarCount) * Math.PI * 2;
       const midAngle = (angle + nextAngle) / 2;
@@ -128,13 +128,12 @@ export function createSanctuaryEnvironment(
     }
   }
 
-  // 4. Author's Writing Desk & Colophon Vignette (Act III at z = -11.5)
+  // 4. Author's Writing Desk & Interactive Colophon Objects (Act III at z = -11.4)
   const deskGroup = new THREE.Group();
   const deskPos = new THREE.Vector3(0, 0, -11.4);
   deskGroup.position.copy(deskPos);
   group.add(deskGroup);
 
-  // Desk contact shadow
   const deskShadowGeo = new THREE.PlaneGeometry(4.4, 2.8);
   deskShadowGeo.rotateX(-Math.PI / 2);
   geometries.push(deskShadowGeo);
@@ -142,7 +141,6 @@ export function createSanctuaryEnvironment(
   deskShadow.position.y = 0.015;
   deskGroup.add(deskShadow);
 
-  // Desk tabletop (beveled wood/charcoal top)
   const tabletopGeo = new THREE.BoxGeometry(3.2, 0.1, 1.55);
   geometries.push(tabletopGeo);
   const tabletop = new THREE.Mesh(tabletopGeo, mats.travertineAccent);
@@ -151,14 +149,12 @@ export function createSanctuaryEnvironment(
   tabletop.receiveShadow = true;
   deskGroup.add(tabletop);
 
-  // Brass inlay trim around tabletop
   const trimGeo = new THREE.BoxGeometry(3.24, 0.03, 1.59);
   geometries.push(trimGeo);
   const trim = new THREE.Mesh(trimGeo, mats.roseBronze);
   trim.position.y = 1.02;
   deskGroup.add(trim);
 
-  // 4 Tapered Desk Legs grounded at y = 0
   const legGeo = new THREE.CylinderGeometry(0.055, 0.032, 1.0, 12);
   geometries.push(legGeo);
   const legOffsets: [number, number][] = [
@@ -174,7 +170,7 @@ export function createSanctuaryEnvironment(
     deskGroup.add(leg);
   }
 
-  // Colophon Manuscript Sheet on the desk
+  // Colophon Manuscript Sheet
   const colophonTex = createColophonTexture(maxAniso);
   localTextures.push(colophonTex);
   const colophonMat = new THREE.MeshStandardMaterial({
@@ -216,7 +212,7 @@ export function createSanctuaryEnvironment(
   inkPool.position.set(0.85, 1.16, -0.22);
   deskGroup.add(inkPool);
 
-  // Brass-nib Fountain Pen resting diagonally
+  // Brass-nib Fountain Pen
   const penGroup = new THREE.Group();
   penGroup.position.set(0.68, 1.13, 0.18);
   penGroup.rotation.y = -0.62;
@@ -251,7 +247,30 @@ export function createSanctuaryEnvironment(
   waxSeal.position.set(-1.05, 1.124, 0.16);
   deskGroup.add(waxSeal);
 
-  // 5. Instanced Floating Golden-Rose Dust Motes (160 particles, zero GC)
+  // Interactive Layer 1 Proxy Meshes on Desk Objects
+  const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
+  localMaterials.push(proxyMat);
+
+  const addStudyProxy = (
+    artifactId: StudyArtifact["id"],
+    size: [number, number, number],
+    pos: [number, number, number]
+  ) => {
+    const pGeo = new THREE.BoxGeometry(...size);
+    geometries.push(pGeo);
+    const proxy = new THREE.Mesh(pGeo, proxyMat);
+    proxy.position.set(...pos);
+    proxy.layers.set(1);
+    proxy.userData.studyArtifactId = artifactId;
+    deskGroup.add(proxy);
+    studyProxies.push(proxy);
+  };
+
+  addStudyProxy("pen", [0.8, 0.45, 0.7], [0.75, 1.24, 0.02]);
+  addStudyProxy("envelope", [0.7, 0.35, 0.55], [-1.05, 1.22, 0.16]);
+  addStudyProxy("colophon", [1.45, 0.32, 1.0], [-0.22, 1.22, 0.05]);
+
+  // 5. Instanced Floating Dust / Ember / Dawn Motes (160 particles, zero GC)
   const dustCount = 160;
   const dustGeo = new THREE.OctahedronGeometry(0.032, 0);
   geometries.push(dustGeo);
@@ -288,7 +307,11 @@ export function createSanctuaryEnvironment(
     dummy.updateMatrix();
     dustMesh.setMatrixAt(i, dummy.matrix);
 
-    tintColor.setHSL(0.97 + (Math.random() - 0.5) * 0.04, 0.24, 0.72 + Math.random() * 0.16);
+    tintColor.setHSL(
+      0.97 + (Math.random() - 0.5) * 0.04,
+      0.24,
+      0.72 + Math.random() * 0.16
+    );
     dustMesh.setColorAt(i, tintColor);
   }
   dustMesh.instanceMatrix.needsUpdate = true;
@@ -296,7 +319,37 @@ export function createSanctuaryEnvironment(
   dustMesh.computeBoundingSphere();
   group.add(dustMesh);
 
-  // 6. Instanced Drifting Manuscript Sheets (22 curved floating papers high in atrium)
+  // 6. Instanced Mood Rain Streaks (140 subtle silver-rose streaks shown on 'rain' mood)
+  const rainCount = 140;
+  const rainGeo = new THREE.CylinderGeometry(0.004, 0.004, 0.42, 4);
+  geometries.push(rainGeo);
+  const rainMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#c9b5bb"),
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+  });
+  localMaterials.push(rainMat);
+  const rainMesh = new THREE.InstancedMesh(rainGeo, rainMat, rainCount);
+  rainMesh.frustumCulled = false;
+  rainMesh.visible = false;
+
+  const rainSeeds: ParticleSeed[] = [];
+  for (let i = 0; i < rainCount; i++) {
+    const r = 1.4 + Math.random() * 12.0;
+    const theta = Math.random() * Math.PI * 2;
+    rainSeeds.push({
+      baseX: Math.cos(theta) * r,
+      baseY: Math.random() * 9.0,
+      baseZ: Math.sin(theta) * r - 4.0,
+      speed: 4.5 + Math.random() * 2.5,
+      phase: Math.random() * 10,
+      scale: 0.7 + Math.random() * 0.6,
+    });
+  }
+  group.add(rainMesh);
+
+  // 7. Instanced Drifting Manuscript Sheets (22 curved floating papers)
   const sheetCount = 22;
   const driftSheetGeo = new THREE.PlaneGeometry(0.42, 0.56, 6, 2);
   const dPos = driftSheetGeo.attributes.position;
@@ -317,39 +370,68 @@ export function createSanctuaryEnvironment(
   });
   localMaterials.push(driftSheetMat);
 
-  const driftMesh = new THREE.InstancedMesh(driftSheetGeo, driftSheetMat, sheetCount);
+  const driftMesh = new THREE.InstancedMesh(
+    driftSheetGeo,
+    driftSheetMat,
+    sheetCount
+  );
   driftMesh.frustumCulled = false;
 
   const sheetSeeds: ParticleSeed[] = [];
   for (let i = 0; i < sheetCount; i++) {
     const r = 3.5 + Math.random() * 9.5;
     const theta = (i / sheetCount) * Math.PI * 2;
-    const seed: ParticleSeed = {
+    sheetSeeds.push({
       baseX: Math.cos(theta) * r,
       baseY: 2.6 + Math.random() * 4.2,
       baseZ: Math.sin(theta) * r - 4.0,
       speed: 0.18 + Math.random() * 0.25,
       phase: Math.random() * Math.PI * 2,
       scale: 0.85 + Math.random() * 0.35,
-    };
-    sheetSeeds.push(seed);
+    });
   }
   group.add(driftMesh);
 
-  const update = (elapsed: number) => {
+  let rainAlpha = 0;
+
+  const update = (elapsed: number, mood: MoodEffect) => {
+    const emberLift = mood === "embers" ? 0.55 : mood === "dawn" ? 0.35 : 0;
+
     for (let i = 0; i < dustCount; i++) {
       const s = dustSeeds[i];
+      const yCycle =
+        mood === "embers"
+          ? ((s.baseY + elapsed * s.speed * 0.9) % 7.2) + 0.3
+          : s.baseY + Math.cos(elapsed * s.speed * 0.8 + s.phase) * 0.35;
       dummy.position.set(
         s.baseX + Math.sin(elapsed * s.speed + s.phase) * 0.28,
-        s.baseY + Math.cos(elapsed * s.speed * 0.8 + s.phase) * 0.35,
+        yCycle,
         s.baseZ + Math.cos(elapsed * s.speed * 0.6 + s.phase) * 0.25
       );
       dummy.rotation.set(elapsed * 0.3 + s.phase, elapsed * 0.4, 0);
-      dummy.scale.setScalar(s.scale);
+      dummy.scale.setScalar(s.scale * (1 + emberLift * 0.22));
       dummy.updateMatrix();
       dustMesh.setMatrixAt(i, dummy.matrix);
     }
     dustMesh.instanceMatrix.needsUpdate = true;
+
+    // Smoothly fade rain in/out when poem mood is 'rain'
+    const targetRain = mood === "rain" ? 0.34 : 0;
+    rainAlpha = THREE.MathUtils.lerp(rainAlpha, targetRain, 0.06);
+    rainMat.opacity = rainAlpha;
+    rainMesh.visible = rainAlpha > 0.01;
+    if (rainMesh.visible) {
+      for (let i = 0; i < rainCount; i++) {
+        const s = rainSeeds[i];
+        const y = 8.5 - ((s.baseY + elapsed * s.speed + s.phase) % 8.5);
+        dummy.position.set(s.baseX, y, s.baseZ);
+        dummy.rotation.set(0, 0, 0.08);
+        dummy.scale.setScalar(s.scale);
+        dummy.updateMatrix();
+        rainMesh.setMatrixAt(i, dummy.matrix);
+      }
+      rainMesh.instanceMatrix.needsUpdate = true;
+    }
 
     for (let i = 0; i < sheetCount; i++) {
       const s = sheetSeeds[i];
@@ -370,7 +452,7 @@ export function createSanctuaryEnvironment(
     driftMesh.instanceMatrix.needsUpdate = true;
   };
 
-  update(0);
+  update(0, "motes");
   driftMesh.computeBoundingSphere();
 
   const deskFocusPosition = new THREE.Vector3(0, 1.35, -11.4);
@@ -386,6 +468,7 @@ export function createSanctuaryEnvironment(
     group,
     deskFocusPosition,
     deskCameraPosition,
+    studyProxies,
     update,
     dispose,
   };

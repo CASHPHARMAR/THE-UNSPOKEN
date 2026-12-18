@@ -1,24 +1,92 @@
+export type MoodEffect = "motes" | "rain" | "dawn" | "embers";
+
 export interface PoemItem {
   id: string;
   number: string;
+  volume: string;
   title: string;
   theme: string;
   time: string;
   excerpt: string;
   stanzas: string[][];
   dedication: string;
+  marginNote: string;
+  writtenDate: string;
+  moodEffect: MoodEffect;
+  audioUrl?: string;
+  published?: boolean;
+  sortOrder?: number;
 }
+
+export interface WhisperItem {
+  id: string;
+  poemId: string;
+  authorName: string;
+  message: string;
+  resonanceTag: string;
+  createdAt: string;
+}
+
+export interface PoemResonanceCounts {
+  stayed: number;
+  midnight: number;
+  needed: number;
+}
+
+export interface StudyArtifact {
+  id: "pen" | "envelope" | "colophon";
+  title: string;
+  kicker: string;
+  paragraphs: string[];
+}
+
+export const STUDY_ARTIFACTS: Record<StudyArtifact["id"], StudyArtifact> = {
+  pen: {
+    id: "pen",
+    kicker: "Study Object · Brass Nib",
+    title: "The Writing Process",
+    paragraphs: [
+      "Every piece in The Unspoken begins on loose unlined paper late at night, before a single line reaches the screen. Writing slowly by hand forces each pause to earn its weight.",
+      "Most poems take weeks of paring away ornament until only the honest cadence remains—what could not be spoken aloud across a quiet table.",
+    ],
+  },
+  envelope: {
+    id: "envelope",
+    kicker: "Study Object · Wax-Sealed Letter",
+    title: "An Unmailed Letter",
+    paragraphs: [
+      "To whoever finds these pages in the dark: none of these verses were written to solve grief or hurry healing along.",
+      "They exist simply to keep company with the quiet hours—those moments between midnight and morning when feelings finally become clear in words.",
+    ],
+  },
+  colophon: {
+    id: "colophon",
+    kicker: "Study Object · Edition Note",
+    title: "About This 3D Edition",
+    paragraphs: [
+      "Crafted as a living literary sanctuary where typography, candlelit stone, drifting manuscripts, and spoken cadence share one quiet chamber.",
+      "Switch freely between Midnight and Ivory atmospheres, compose quote cards from any stanza, or leave a whisper for the next reader who passes through.",
+    ],
+  },
+};
 
 export const POEMS: PoemItem[] = [
   {
     id: "1",
     number: "I",
+    volume: "Volume I · After Midnight",
     title: "The Silence Between Words",
     theme: "Love & Grief",
     time: "3 min",
+    writtenDate: "Autumn 2024",
+    moodEffect: "embers",
     excerpt:
       "What is left unsaid echoes louder than any confession whispered in the dark.",
     dedication: "For every sentence abandoned halfway across the table",
+    marginNote:
+      "Written after a long dinner where neither of us said what we actually came to say. The pause between pouring tea and reaching for a coat felt larger than the entire room.",
+    published: true,
+    sortOrder: 1,
     stanzas: [
       [
         "We learned the grammar of closed doors,",
@@ -43,12 +111,19 @@ export const POEMS: PoemItem[] = [
   {
     id: "2",
     number: "II",
+    volume: "Volume I · After Midnight",
     title: "Midnight Soliloquy",
     theme: "Solitude",
     time: "4 min",
+    writtenDate: "Winter 2024",
+    moodEffect: "motes",
     excerpt:
       "The clock strikes twelve, and the shadows begin to rehearse our memories.",
     dedication: "Written by lamplight when the street grew still",
+    marginNote:
+      "Composed at 12:15 AM by a single desk lamp. When a city goes silent, glass turns into a mirror and solitude stops feeling empty—it starts feeling crowded with memory.",
+    published: true,
+    sortOrder: 2,
     stanzas: [
       [
         "The clock strikes twelve, and the shadows",
@@ -73,12 +148,19 @@ export const POEMS: PoemItem[] = [
   {
     id: "3",
     number: "III",
+    volume: "Volume I · After Midnight",
     title: "Unspoken Longing",
     theme: "Distance",
     time: "2 min",
+    writtenDate: "January 2025",
+    moodEffect: "motes",
     excerpt:
       "Between two distant cities, an unwritten letter finds its quiet resting place.",
     dedication: "Across time zones and unmailed envelopes",
+    marginNote:
+      "Inspired by checking the weather in another city before checking your own. Distance is strange when memory travels faster than any train.",
+    published: true,
+    sortOrder: 3,
     stanzas: [
       [
         "Between two distant cities, rain falls",
@@ -102,12 +184,19 @@ export const POEMS: PoemItem[] = [
   {
     id: "4",
     number: "IV",
+    volume: "Volume II · First Light",
     title: "Letters to the Rain",
     theme: "Healing",
     time: "5 min",
+    writtenDate: "Spring 2025",
+    moodEffect: "rain",
     excerpt:
       "Wash away the remnants of promises that were never meant to be kept.",
     dedication: "For the season that taught the earth to soften",
+    marginNote:
+      "Drafted during the first April thunderstorm after a dry winter. Letting go rarely happens in one dramatic moment—it happens like rain softening hard soil.",
+    published: true,
+    sortOrder: 4,
     stanzas: [
       [
         "Let the roof take the rhythm of the storm,",
@@ -131,12 +220,19 @@ export const POEMS: PoemItem[] = [
   {
     id: "5",
     number: "V",
+    volume: "Volume II · First Light",
     title: "In the Space You Left",
     theme: "Absence",
     time: "3 min",
+    writtenDate: "Summer 2025",
+    moodEffect: "embers",
     excerpt:
       "The room remains unchanged, yet everything inside it has turned into weight.",
     dedication: "On the quiet gravity of familiar objects",
+    marginNote:
+      "Nothing changes visibly when someone leaves a room, yet every ordinary object—a lamp, a dictionary, a glass on the sill—suddenly acquires gravity.",
+    published: true,
+    sortOrder: 5,
     stanzas: [
       [
         "The room remains unchanged—the brass lamp,",
@@ -160,12 +256,19 @@ export const POEMS: PoemItem[] = [
   {
     id: "6",
     number: "VI",
+    volume: "Volume II · First Light",
     title: "Fragments of Dawn",
     theme: "Hope",
     time: "4 min",
+    writtenDate: "Autumn 2025",
+    moodEffect: "dawn",
     excerpt:
       "Even the longest night must yield to the gentlest streak of rose and gold.",
     dedication: "For the first light over quiet pages",
+    marginNote:
+      "The closing piece of the collection. Every folio before it stays in candlelight; this one opens the shutters toward rose and gold morning air.",
+    published: true,
+    sortOrder: 6,
     stanzas: [
       [
         "Even the longest night must yield",
@@ -188,13 +291,40 @@ export const POEMS: PoemItem[] = [
   },
 ];
 
+export const INITIAL_WHISPERS: WhisperItem[] = [
+  {
+    id: "w-1",
+    poemId: "1",
+    authorName: "Elena R.",
+    message: "That line about pauses becoming their own architecture stayed with me all week.",
+    resonanceTag: "This stayed with me",
+    createdAt: "2026-11-12T02:14:00Z",
+  },
+  {
+    id: "w-2",
+    poemId: "2",
+    authorName: "Anonymous",
+    message: "Reading this at 1:40 AM with rain outside. Solitude feels gentler now.",
+    resonanceTag: "Read at 2 AM",
+    createdAt: "2026-11-28T01:40:00Z",
+  },
+  {
+    id: "w-3",
+    poemId: "4",
+    authorName: "M. Vance",
+    message: "As if weight alone could keep a bloom alive — needed to hear that tonight.",
+    resonanceTag: "Needed these words",
+    createdAt: "2026-12-03T22:18:00Z",
+  },
+];
+
 export const LEGAL_DOCUMENTS = {
   privacy: {
     title: "Privacy Notice",
     subtitle: "Quiet respect for every reader",
     paragraphs: [
       "The Unspoken is a personal literary anthology presented directly in your browser. Reading poems, exploring the 3D sanctuary, and switching between Midnight and Ivory themes require no account registration or personal data submission.",
-      "Your theme preference (Midnight Dark or Ivory Light) is stored locally in your browser via localStorage so the sanctuary remembers your preferred atmosphere on your next visit. No third-party tracking profiles or advertising beacons are used.",
+      "Your theme preference (Midnight Dark or Ivory Light), bookmarks, and reading progress are stored locally in your browser via localStorage. Reader whispers and studio anthology updates are persisted via Supabase when configured.",
     ],
   },
   guidelines: {
@@ -202,7 +332,7 @@ export const LEGAL_DOCUMENTS = {
     subtitle: "Preserving a thoughtful literary space",
     paragraphs: [
       "The Unspoken is built around quiet reflection, honesty, and care for language. All original verses and essays in this collection remain the intellectual property of Calvin Selassie.",
-      "You are warmly invited to quote brief excerpts with attribution when sharing reflections with others. Please refrain from republishing full poems without permission or misrepresenting the work as your own.",
+      "You are warmly invited to quote brief excerpts or export quote cards with attribution when sharing reflections with others, and to leave gentle, respectful whispers in the reader guestbook.",
     ],
   },
 } as const;

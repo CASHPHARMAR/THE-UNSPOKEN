@@ -2,21 +2,38 @@
 @custom-variant light (&:where(.light, .light *));
 
 @theme {
-  --color-midnight: #111113;
+  --color-midnight: #0b080a;
   --color-charcoal: #1b1918;
-  --color-ivory: #f0e8e1;
-  --color-rose: #b89598;
+  --color-ivory: #f5efe8;
+  --color-rose: #dfa69e;
   --color-grey: #a7a0a0;
   --font-heading: "Cormorant Garamond", Georgia, serif;
   --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
   color-scheme: dark;
+  --unspoken-bg: #0b080a;
+  --unspoken-surface: rgba(15, 10, 12, 0.94);
+  --unspoken-surface-solid: #0f0a0c;
+  --unspoken-text: #f3e1d3;
+  --unspoken-muted: #cbb3ac;
+  --unspoken-accent: #dfa69e;
+  --unspoken-accent-ink: #0e090b;
+  --unspoken-border: rgba(223, 166, 158, 0.26);
 }
 
 html.light {
   color-scheme: light;
+  --unspoken-bg: #f4ede4;
+  --unspoken-surface: rgba(251, 247, 242, 0.94);
+  --unspoken-surface-solid: #fbf7f2;
+  --unspoken-text: #1c1618;
+  --unspoken-muted: #5d4f52;
+  --unspoken-accent: #9a5b58;
+  --unspoken-accent-ink: #fbf7f2;
+  --unspoken-border: rgba(138, 92, 90, 0.24);
 }
 
 html,
@@ -30,14 +47,15 @@ body,
 }
 
 body {
-  background: #0b080a;
-  color: #f3e1d3;
+  background: var(--unspoken-bg);
+  color: var(--unspoken-text);
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 300ms ease, color 300ms ease;
 }
 
 :focus-visible {
-  outline: 2px solid #dfa69e;
+  outline: 2px solid var(--unspoken-accent);
   outline-offset: 3px;
 }
 
@@ -52,7 +70,11 @@ input[type="range"].unspoken-slider {
 input[type="range"].unspoken-slider::-webkit-slider-runnable-track {
   height: 3px;
   border-radius: 9999px;
-  background: rgba(223, 166, 158, 0.28);
+  background: rgba(223, 166, 158, 0.3);
+}
+
+html.light input[type="range"].unspoken-slider::-webkit-slider-runnable-track {
+  background: rgba(154, 91, 88, 0.28);
 }
 
 input[type="range"].unspoken-slider::-webkit-slider-thumb {
@@ -61,8 +83,8 @@ input[type="range"].unspoken-slider::-webkit-slider-thumb {
   width: 14px;
   height: 14px;
   border-radius: 9999px;
-  background: #dfa69e;
-  border: 2px solid #f3e1d3;
+  background: var(--unspoken-accent);
+  border: 2px solid var(--unspoken-text);
   margin-top: -5.5px;
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }

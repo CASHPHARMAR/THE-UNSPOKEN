@@ -1,33 +1,77 @@
-import React from "react";
-import { POEMS, type PoemItem } from "../data/poems";
+import React, { useState } from "react";
+import {
+  BookOpen,
+  Film,
+  ListMusic,
+  Moon,
+  SlidersHorizontal,
+  Sun,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import type { MoodEffect, PoemItem } from "../data/poems";
+import type { SoundscapeLevels } from "../audio/SoundscapeEngine";
+import type { QualityTier } from "../three/UnspokenSceneManager";
 
 interface ControlDockProps {
+  poems: PoemItem[];
   progress: number;
   activeSection: "prologue" | "hero" | "poems" | "about";
   selectedPoem: PoemItem | null;
   autoOrbit: boolean;
   collapsed: boolean;
+  theme: "dark" | "light";
+  qualityTier: QualityTier;
+  moodEffect: MoodEffect;
+  soundMuted: boolean;
+  soundLevels: SoundscapeLevels;
   onToggleCollapse: () => void;
   onProgressScrub: (value: number) => void;
   onSelectChapter: (progress: number) => void;
   onSelectPoem: (poem: PoemItem) => void;
   onToggleAutoOrbit: () => void;
   onResetCamera: () => void;
+  onToggleTheme: () => void;
+  onChangeQuality: (tier: QualityTier) => void;
+  onChangeMood: (mood: MoodEffect) => void;
+  onTurnHeroPage: () => void;
+  onOpenAnthology: () => void;
+  onOpenArchive: () => void;
+  onToggleMute: () => void;
+  onChangeSoundLevels: (levels: SoundscapeLevels) => void;
 }
 
 export const ControlDock: React.FC<ControlDockProps> = ({
+  poems,
   progress,
   activeSection,
   selectedPoem,
   autoOrbit,
   collapsed,
+  theme,
+  qualityTier,
+  moodEffect,
+  soundMuted,
+  soundLevels,
   onToggleCollapse,
   onProgressScrub,
   onSelectChapter,
   onSelectPoem,
   onToggleAutoOrbit,
   onResetCamera,
+  onToggleTheme,
+  onChangeQuality,
+  onChangeMood,
+  onTurnHeroPage,
+  onOpenAnthology,
+  onOpenArchive,
+  onToggleMute,
+  onChangeSoundLevels,
 }) => {
+  const [openPopover, setOpenPopover] = useState<"audio" | "display" | null>(
+    null
+  );
+
   const chapters: {
     id: "prologue" | "hero" | "poems" | "about";
     label: string;
@@ -41,14 +85,148 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
   return (
     <div
-      className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center pointer-events-none"
-      style={{ width: "min(900px, 94vw)" }}
+      className="fixed bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center pointer-events-none"
+      style={{ width: "min(960px, 95vw)" }}
     >
-      {/* Collapse / Expand Toggle Attached to Top of Dock */}
+      {/* Compact Popover Drawer Above Dock */}
+      {!collapsed && openPopover === "audio" && (
+        <div className="pointer-events-auto mb-2 w-[min(360px,92vw)] border p-4 shadow-2xl bg-[#0F0A0C]/96 border-[#DFA69E]/28 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/28 light:text-[#1C1618]">
+          <div className="flex items-center justify-between mb-3">
+            <span className="font-sans text-xs tracking-[0.18em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+              Ambient Soundscape
+            </span>
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className="inline-flex items-center gap-1.5 text-xs uppercase tracking-wider text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] cursor-pointer"
+            >
+              {soundMuted ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5" /> Muted
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5" /> Sound On
+                </>
+              )}
+            </button>
+          </div>
+          <div className="space-y-2.5 text-xs font-sans">
+            {(
+              [
+                ["rain", "Rain on Glass"],
+                ["hearth", "Midnight Hearth"],
+                ["piano", "Felt Piano"],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="flex items-center justify-between gap-3">
+                <span className="w-28 text-[#CBB3AC] light:text-[#5D4F52]">
+                  {label}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(soundLevels[key] * 100)}
+                  onChange={(e) =>
+                    onChangeSoundLevels({
+                      ...soundLevels,
+                      [key]: Number(e.target.value) / 100,
+                    })
+                  }
+                  className="unspoken-slider flex-1"
+                />
+                <span className="w-8 text-right font-mono tabular-nums text-[#DFA69E] light:text-[#9A5B58]">
+                  {Math.round(soundLevels[key] * 100)}%
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {!collapsed && openPopover === "display" && (
+        <div className="pointer-events-auto mb-2 w-[min(420px,92vw)] border p-4 shadow-2xl bg-[#0F0A0C]/96 border-[#DFA69E]/28 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/28 light:text-[#1C1618] space-y-3.5">
+          <div className="flex items-center justify-between">
+            <span className="font-sans text-xs tracking-[0.18em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+              Atmosphere &amp; Display
+            </span>
+            <button
+              type="button"
+              onClick={onOpenArchive}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-sans uppercase tracking-wider border border-[#DFA69E]/25 hover:border-[#DFA69E] light:border-[#8A5C5A]/25 cursor-pointer"
+            >
+              <Film className="w-3 h-3" />
+              2D Filmstrip
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="text-[#CBB3AC] light:text-[#5D4F52]">Sanctuary Light</span>
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="inline-flex items-center gap-1.5 px-3 py-1 border border-[#DFA69E]/30 light:border-[#8A5C5A]/30 cursor-pointer uppercase tracking-wider"
+            >
+              {theme === "dark" ? (
+                <>
+                  <Moon className="w-3.5 h-3.5 text-[#DFA69E]" /> Midnight
+                </>
+              ) : (
+                <>
+                  <Sun className="w-3.5 h-3.5 text-[#9A5B58]" /> Ivory
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="text-[#CBB3AC] light:text-[#5D4F52]">3D Particles</span>
+            <div className="flex gap-1">
+              {(["motes", "rain", "embers", "dawn"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => onChangeMood(m)}
+                  className={`px-2 py-1 uppercase border cursor-pointer ${
+                    moodEffect === m
+                      ? "bg-[#DFA69E] text-[#0E090B] border-[#DFA69E] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                      : "border-[#DFA69E]/20 text-[#CBB3AC] light:border-[#8A5C5A]/20 light:text-[#5D4F52]"
+                  }`}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 text-xs">
+            <span className="text-[#CBB3AC] light:text-[#5D4F52]">Graphics Quality</span>
+            <div className="flex gap-1">
+              {(["cinematic", "balanced"] as const).map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => onChangeQuality(q)}
+                  className={`px-2.5 py-1 uppercase border cursor-pointer ${
+                    qualityTier === q
+                      ? "bg-[#DFA69E] text-[#0E090B] border-[#DFA69E] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                      : "border-[#DFA69E]/20 text-[#CBB3AC] light:border-[#8A5C5A]/20 light:text-[#5D4F52]"
+                  }`}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Collapse / Expand Toggle */}
       <button
         type="button"
         onClick={onToggleCollapse}
-        className="pointer-events-auto mb-1.5 px-3.5 py-1 text-[11px] font-sans tracking-[0.16em] uppercase border transition-colors duration-200 cursor-pointer whitespace-nowrap bg-[#0F0A0C]/94 border-[#DFA69E]/26 text-[#F3E1D3] hover:border-[#DFA69E]"
+        className="pointer-events-auto mb-1.5 px-3.5 py-1 text-[11px] font-sans tracking-[0.16em] uppercase border transition-colors duration-200 cursor-pointer whitespace-nowrap bg-[#0F0A0C]/94 border-[#DFA69E]/26 text-[#F3E1D3] hover:border-[#DFA69E] light:bg-[#FBF7F2]/94 light:border-[#8A5C5A]/26 light:text-[#1C1618] light:hover:border-[#9A5B58]"
         aria-label={collapsed ? "Show controls (H)" : "Hide controls (H)"}
       >
         {collapsed ? "Show Controls (H)" : "Hide Controls (H)"}
@@ -56,15 +234,14 @@ export const ControlDock: React.FC<ControlDockProps> = ({
 
       {/* Main Dock Container */}
       <div
-        className={`w-full border transition-all duration-300 bg-[#0F0A0C]/94 border-[#DFA69E]/26 text-[#F3E1D3] ${
+        className={`w-full border transition-all duration-300 bg-[#0F0A0C]/94 border-[#DFA69E]/26 text-[#F3E1D3] light:bg-[#FBF7F2]/95 light:border-[#8A5C5A]/26 light:text-[#1C1618] ${
           collapsed
             ? "opacity-0 translate-y-6 pointer-events-none h-0 overflow-hidden border-transparent p-0"
-            : "opacity-100 translate-y-0 pointer-events-auto px-4 py-3 sm:px-5 sm:py-3.5"
+            : "opacity-100 translate-y-0 pointer-events-auto px-4 py-2.5 sm:px-5 sm:py-3"
         }`}
       >
-        {/* Row 1: Chapter Tabs + Scrubber + Camera Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Chapter Selectors */}
+        {/* Row 1: Chapter Tabs + Scrubber + Camera & Utility Controls */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-1">
             {chapters.map((ch) => {
               const active = activeSection === ch.id;
@@ -73,10 +250,10 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   key={ch.id}
                   type="button"
                   onClick={() => onSelectChapter(ch.progress)}
-                  className={`px-2.5 py-1.5 text-xs font-sans tracking-wider uppercase transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 text-xs font-sans tracking-wider uppercase transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 ${
                     active
-                      ? "bg-[#DFA69E] text-[#0E090B] font-semibold"
-                      : "text-[#CBB3AC] hover:text-[#DFA69E]"
+                      ? "bg-[#DFA69E] text-[#0E090B] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                      : "text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] light:hover:text-[#9A5B58]"
                   }`}
                 >
                   {ch.label}
@@ -85,11 +262,10 @@ export const ControlDock: React.FC<ControlDockProps> = ({
             })}
           </div>
 
-          {/* 3D Journey Scrubber */}
-          <div className="flex items-center gap-3 flex-1 min-w-[160px] max-w-xs">
+          <div className="flex items-center gap-2.5 flex-1 min-w-[140px] max-w-xs">
             <label
               htmlFor="journey-scrubber"
-              className="font-sans text-[11px] tracking-wider uppercase whitespace-nowrap text-[#CBB3AC]"
+              className="font-sans text-[11px] tracking-wider uppercase whitespace-nowrap text-[#CBB3AC] light:text-[#5D4F52]"
             >
               Journey
             </label>
@@ -103,41 +279,83 @@ export const ControlDock: React.FC<ControlDockProps> = ({
               className="unspoken-slider w-full"
               aria-label="3D journey progress"
             />
-            <span className="font-sans text-xs tabular-nums w-9 text-right text-[#DFA69E]">
+            <span className="font-mono text-xs tabular-nums w-9 text-right text-[#DFA69E] light:text-[#9A5B58]">
               {Math.round(progress * 100)}%
             </span>
           </div>
 
-          {/* Orbit & Reset View */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onTurnHeroPage}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans tracking-wider uppercase border border-[#DFA69E]/22 text-[#CBB3AC] hover:border-[#DFA69E] hover:text-[#DFA69E] light:border-[#8A5C5A]/22 light:text-[#5D4F52] cursor-pointer whitespace-nowrap"
+              title="Turn open 3D book page"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Turn Page</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setOpenPopover((p) => (p === "audio" ? null : "audio"))
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans tracking-wider uppercase border cursor-pointer whitespace-nowrap ${
+                openPopover === "audio"
+                  ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                  : "border-[#DFA69E]/22 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/22 light:text-[#5D4F52]"
+              }`}
+              title="Ambient Soundscape Mixer"
+            >
+              <ListMusic className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Sound</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setOpenPopover((p) => (p === "display" ? null : "display"))
+              }
+              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-sans tracking-wider uppercase border cursor-pointer whitespace-nowrap ${
+                openPopover === "display"
+                  ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                  : "border-[#DFA69E]/22 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/22 light:text-[#5D4F52]"
+              }`}
+              title="Atmosphere & Display"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Atmosphere</span>
+            </button>
             <button
               type="button"
               onClick={onToggleAutoOrbit}
-              className={`px-2.5 py-1.5 text-xs font-sans tracking-wider uppercase border transition-colors duration-150 cursor-pointer whitespace-nowrap ${
+              className={`px-2 py-1 text-[11px] font-sans tracking-wider uppercase border transition-colors duration-150 cursor-pointer whitespace-nowrap ${
                 autoOrbit
-                  ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E]"
-                  : "border-[#DFA69E]/22 text-[#CBB3AC] hover:border-[#DFA69E]"
+                  ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                  : "border-[#DFA69E]/22 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/22 light:text-[#5D4F52]"
               }`}
             >
-              {autoOrbit ? "Orbit On" : "Auto Orbit"}
+              {autoOrbit ? "Orbit On" : "Orbit"}
             </button>
             <button
               type="button"
               onClick={onResetCamera}
-              className="px-2.5 py-1.5 text-xs font-sans tracking-wider uppercase border transition-colors duration-150 cursor-pointer whitespace-nowrap border-[#DFA69E]/22 text-[#CBB3AC] hover:border-[#DFA69E]"
+              className="px-2 py-1 text-[11px] font-sans tracking-wider uppercase border transition-colors duration-150 cursor-pointer whitespace-nowrap border-[#DFA69E]/22 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/22 light:text-[#5D4F52]"
             >
-              Reset View
+              Reset
             </button>
           </div>
         </div>
 
-        {/* Row 2: Quick Poem Folio Selector */}
-        <div className="mt-2.5 pt-2.5 border-t border-[#DFA69E]/15 flex items-center justify-between gap-2 overflow-x-auto">
-          <span className="font-sans text-[11px] tracking-[0.18em] uppercase whitespace-nowrap shrink-0 text-[#CBB3AC]">
-            3D Folios
-          </span>
+        {/* Row 2: Anthology Index Trigger + Quick Poem Folio Selector */}
+        <div className="mt-2 pt-2 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 flex items-center justify-between gap-2 overflow-x-auto">
+          <button
+            type="button"
+            onClick={onOpenAnthology}
+            className="font-sans text-[11px] tracking-[0.18em] uppercase whitespace-nowrap shrink-0 text-[#DFA69E] light:text-[#9A5B58] hover:underline cursor-pointer"
+          >
+            Index &amp; Saved &rarr;
+          </button>
           <div className="flex items-center gap-1.5">
-            {POEMS.map((poem) => {
+            {poems.map((poem) => {
               const isSelected = selectedPoem?.id === poem.id;
               return (
                 <button
@@ -146,8 +364,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                   onClick={() => onSelectPoem(poem)}
                   className={`px-2.5 py-1 text-xs font-heading tracking-wide transition-colors duration-150 cursor-pointer whitespace-nowrap shrink-0 border ${
                     isSelected
-                      ? "border-[#DFA69E] bg-[#DFA69E] text-[#0E090B] font-semibold"
-                      : "border-[#DFA69E]/20 text-[#F3E1D3] hover:border-[#DFA69E]"
+                      ? "border-[#DFA69E] bg-[#DFA69E] text-[#0E090B] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                      : "border-[#DFA69E]/20 text-[#F3E1D3] hover:border-[#DFA69E] light:border-[#8A5C5A]/20 light:text-[#1C1618] light:hover:border-[#9A5B58]"
                   }`}
                   title={poem.title}
                 >
