@@ -1,23 +1,32 @@
 import {
+  INITIAL_PROMPTS,
   INITIAL_WHISPERS,
   POEMS,
   type MoodEffect,
   type PoemItem,
+  type PoemLayoutStyle,
   type PoemResonanceCounts,
+  type PromptItem,
   type WhisperItem,
 } from "../data/poems";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 
 const POEMS_KEY = "unspoken-poems-v1";
 const WHISPERS_KEY = "unspoken-whispers-v1";
+const PROMPTS_KEY = "unspoken-prompts-v1";
 const RESONANCE_KEY = "unspoken-resonances-v1";
 const ADMIN_SESSION_KEY = "unspoken-admin-session-v1";
 
 export interface AdminSession {
-  email: string;
-  name: string;
+  displayLabel: string;
   mode: "supabase" | "studio-local";
   signedInAt: string;
+}
+
+export interface SyncMutationResult<T> {
+  items: T;
+  cloudSynced: boolean;
+  error?: string;
 }
 
 interface PoemRow {
@@ -32,6 +41,14 @@ interface PoemRow {
   margin_note: string;
   mood_effect: MoodEffect;
   audio_url: string | null;
+  pdf_url?: string | null;
+  cover_image_url?: string | null;
+  layout_style?: PoemLayoutStyle | null;
+  translation_language?: string | null;
+  translation_title?: string | null;
+  translation_stanzas?: string[][] | null;
+  publish_at?: string | null;
+  view_count?: number | null;
   written_date: string;
   stanzas: string[][];
   sort_order: number;
@@ -44,6 +61,14 @@ interface WhisperRow {
   author_name: string;
   message: string;
   resonance_tag: string;
+  created_at: string;
+}
+
+interface PromptRow {
+  id: string;
+  prompt_text: string;
+  author_alias: string;
+  approved: boolean;
   created_at: string;
 }
 
@@ -60,6 +85,16 @@ function rowToPoem(row: PoemRow): PoemItem {
     marginNote: row.margin_note || "",
     moodEffect: row.mood_effect || "motes",
     audioUrl: row.audio_url ?? undefined,
+    pdfUrl: row.pdf_url ?? undefined,
+    coverImageUrl: row.cover_image_url ?? undefined,
+    layoutStyle: row.layout_style ?? "free-verse",
+    translationLanguage: row.translation_language ?? undefined,
+    translationTitle: row.translation_title ?? undefined,
+    translationStanzas: Array.isArray(row.translation_stanzas)
+      ? row.translation_stanzas
+      : undefined,
+    publishAt: row.publish_at ?? undefined,
+    viewCount: row.view_count ?? 0,
     writtenDate: row.written_date || "2026",
     stanzas: Array.isArray(row.stanzas) ? row.stanzas : [],
     sortOrder: row.sort_order ?? 0,
@@ -67,8 +102,8 @@ function rowToPoem(row: PoemRow): PoemItem {
   };
 }
 
-function poemToRow(poem: PoemItem): PoemRow {
-  return {
+function poemToRow(poem: PoemItem, includeExtended = true): Record<string, unknown> {
+  const base: Record<string, unknown> = {
     id: poem.id,
     number: poem.number,
     volume: poem.volume,
@@ -85,6 +120,18 @@ function poemToRow(poem: PoemItem): PoemRow {
     sort_order: poem.sortOrder ?? 0,
     published: poem.published ?? true,
   };
+  if (!includeExtended) return base;
+  return {
+    ...base,
+    pdf_url: poem.pdfUrl || null,
+    cover_image_url: poem.coverImageUrl || null,
+    layout_style: poem.layoutStyle || "free-verse",
+    translation_language: poem.translationLanguage || null,
+    translation_title: poem.translationTitle || null,
+    translation_stanzas: poem.translationStanzas ?? null,
+    publish_at: poem.publishAt || null,
+    view_count: poem.viewCount ?? 0,
+  };
 }
 
 function loadLocalPoems(): PoemItem[] {
@@ -99,7 +146,11 @@ function loadLocalPoems(): PoemItem[] {
 }
 
 function saveLocalPoems(poems: PoemItem[]) {
-  window.localStorage.setItem(POEMS_KEY, JSON.stringify(poems));
+  try {
+    window.localStorage.setItem(POEMS_KEY, JSON.stringify(poems));
+  } catch {
+    // Handle localStorage quota cleanly when large data URLs exist
+  }
 }
 
 function loadLocalWhispers(): WhisperItem[] {
@@ -115,6 +166,21 @@ function loadLocalWhispers(): WhisperItem[] {
 
 function saveLocalWhispers(whispers: WhisperItem[]) {
   window.localStorage.setItem(WHISPERS_KEY, JSON.stringify(whispers));
+}
+
+function loadLocalPrompts(): PromptItem[] {
+  try {
+    const raw = window.localStorage.getItem(PROMPTS_KEY);
+    if (!raw) return INITIAL_PROMPTS;
+    const parsed = JSON.parse(raw) as PromptItem[];
+    return Array.isArray(parsed) ? parsed : INITIAL_PROMPTS;
+  } catch {
+    return INITIAL_PROMPTS;
+  }
+}
+
+function saveLocalPrompts(prompts: PromptItem[]) {
+  window.localStorage.setItem(PROMPTS_KEY, JSON.stringify(prompts));
 }
 
 function loadLocalResonances(): Record<string, PoemResonanceCounts> {
@@ -161,7 +227,9 @@ export async function fetchPoems(includeUnpublished = false): Promise<PoemItem[]
     : local.filter((p) => p.published !== false);
 }
 
-export async function upsertPoem(poem: PoemItem): Promise<PoemItem[]> {
+export async function upsertPoem(
+  poem: PoemItem
+): Promise<SyncMutationResult<PoemItem[]>> {
   const current = loadLocalPoems();
   const idx = current.findIndex((p) => p.id === poem.id);
   const next =
@@ -172,35 +240,159 @@ export async function upsertPoem(poem: PoemItem): Promise<PoemItem[]> {
 
   if (supabase) {
     try {
-      await supabase.from("poems").upsert(poemToRow(poem), { onConflict: "id" });
-    } catch {
-      // Local copy remains saved
+      const { error } = await supabase
+        .from("poems")
+        .upsert(poemToRow(poem, true), { onConflict: "id" });
+
+      if (error && /column .* does not exist/i.test(error.message)) {
+        // Fallback if user hasn't run updated schema.sql columns yet
+        const retry = await supabase
+          .from("poems")
+          .upsert(poemToRow(poem, false), { onConflict: "id" });
+        if (!retry.error) {
+          return {
+            items: next,
+            cloudSynced: true,
+            error: "Saved core fields; run latest schema.sql for PDF/translation columns.",
+          };
+        }
+        return { items: next, cloudSynced: false, error: retry.error.message };
+      }
+
+      if (error) {
+        return { items: next, cloudSynced: false, error: error.message };
+      }
+      return { items: next, cloudSynced: true };
+    } catch (err) {
+      return {
+        items: next,
+        cloudSynced: false,
+        error: err instanceof Error ? err.message : "Cloud sync failed",
+      };
     }
   }
-  return next;
+  return { items: next, cloudSynced: false };
 }
 
-export async function deletePoem(poemId: string): Promise<PoemItem[]> {
+export async function deletePoem(
+  poemId: string
+): Promise<SyncMutationResult<PoemItem[]>> {
   const next = loadLocalPoems().filter((p) => p.id !== poemId);
   saveLocalPoems(next);
 
   if (supabase) {
     try {
-      await supabase.from("poems").delete().eq("id", poemId);
-    } catch {
-      // Local deletion complete
+      const { error } = await supabase.from("poems").delete().eq("id", poemId);
+      if (error) {
+        return { items: next, cloudSynced: false, error: error.message };
+      }
+      return { items: next, cloudSynced: true };
+    } catch (err) {
+      return {
+        items: next,
+        cloudSynced: false,
+        error: err instanceof Error ? err.message : "Cloud delete failed",
+      };
     }
   }
-  return next;
+  return { items: next, cloudSynced: false };
 }
 
-export async function seedStarterPoemsToSupabase(): Promise<boolean> {
-  if (!supabase) return false;
-  const rows = loadLocalPoems().map(poemToRow);
+export async function seedStarterPoemsToSupabase(): Promise<{
+  ok: boolean;
+  error?: string;
+}> {
+  if (!supabase) return { ok: false, error: "Supabase not configured" };
+  const rows = loadLocalPoems().map((p) => poemToRow(p, true));
   const { error } = await supabase
     .from("poems")
     .upsert(rows, { onConflict: "id" });
-  return !error;
+  if (error && /column .* does not exist/i.test(error.message)) {
+    const coreRows = loadLocalPoems().map((p) => poemToRow(p, false));
+    const retry = await supabase
+      .from("poems")
+      .upsert(coreRows, { onConflict: "id" });
+    return retry.error ? { ok: false, error: retry.error.message } : { ok: true };
+  }
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
+}
+
+export async function uploadMediaFile(
+  file: File,
+  folder: "pdfs" | "audio" | "covers"
+): Promise<{ url: string; storageBacked: boolean; warning?: string }> {
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const path = `${folder}/${Date.now()}-${safeName}`;
+
+  if (supabase) {
+    try {
+      const { error } = await supabase.storage
+        .from("poems-media")
+        .upload(path, file, { upsert: true, contentType: file.type || undefined });
+      if (!error) {
+        const { data } = supabase.storage.from("poems-media").getPublicUrl(path);
+        if (data?.publicUrl) {
+          return { url: data.publicUrl, storageBacked: true };
+        }
+      }
+      // If bucket doesn't exist yet, fall back to data URL for files under 3MB
+      if (file.size <= 3 * 1024 * 1024) {
+        const dataUrl = await fileToDataUrl(file);
+        return {
+          url: dataUrl,
+          storageBacked: false,
+          warning: error?.message || "Using inline file (create poems-media bucket for larger files)",
+        };
+      }
+      throw new Error(error?.message || "Storage upload failed");
+    } catch (err) {
+      if (file.size <= 3 * 1024 * 1024) {
+        const dataUrl = await fileToDataUrl(file);
+        return {
+          url: dataUrl,
+          storageBacked: false,
+          warning: err instanceof Error ? err.message : "Using inline file fallback",
+        };
+      }
+      throw err;
+    }
+  }
+
+  const dataUrl = await fileToDataUrl(file);
+  return { url: dataUrl, storageBacked: false };
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Could not read file"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function incrementPoemView(poemId: string): Promise<void> {
+  const list = loadLocalPoems();
+  const target = list.find((p) => p.id === poemId);
+  const nextCount = (target?.viewCount ?? 0) + 1;
+  if (target) {
+    saveLocalPoems(
+      list.map((p) => (p.id === poemId ? { ...p, viewCount: nextCount } : p))
+    );
+  }
+  if (supabase) {
+    try {
+      await supabase
+        .from("poems")
+        .update({ view_count: nextCount })
+        .eq("id", poemId);
+    } catch {
+      // ignore if column not migrated yet
+    }
+  }
 }
 
 export async function fetchWhispers(poemId?: string): Promise<WhisperItem[]> {
@@ -275,17 +467,121 @@ export async function addWhisper(
   return created;
 }
 
-export async function deleteWhisper(whisperId: string): Promise<WhisperItem[]> {
+export async function deleteWhisper(
+  whisperId: string
+): Promise<SyncMutationResult<WhisperItem[]>> {
   const next = loadLocalWhispers().filter((w) => w.id !== whisperId);
   saveLocalWhispers(next);
   if (supabase) {
     try {
-      await supabase.from("whispers").delete().eq("id", whisperId);
-    } catch {
-      // local removed
+      const { error } = await supabase
+        .from("whispers")
+        .delete()
+        .eq("id", whisperId);
+      if (error) {
+        return { items: next, cloudSynced: false, error: error.message };
+      }
+      return { items: next, cloudSynced: true };
+    } catch (err) {
+      return {
+        items: next,
+        cloudSynced: false,
+        error: err instanceof Error ? err.message : "Cloud delete failed",
+      };
     }
   }
-  return next;
+  return { items: next, cloudSynced: false };
+}
+
+export async function fetchPrompts(): Promise<PromptItem[]> {
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from("prompts")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(60);
+      if (!error && data) {
+        return (data as PromptRow[]).map((r) => ({
+          id: r.id,
+          promptText: r.prompt_text,
+          authorAlias: r.author_alias,
+          approved: r.approved,
+          createdAt: r.created_at,
+        }));
+      }
+    } catch {
+      // fallback below
+    }
+  }
+  return loadLocalPrompts();
+}
+
+export async function addPrompt(
+  promptText: string,
+  authorAlias: string
+): Promise<PromptItem> {
+  const created: PromptItem = {
+    id: `pr-${Date.now()}`,
+    promptText,
+    authorAlias: authorAlias.trim() || "Anonymous",
+    approved: true,
+    createdAt: new Date().toISOString(),
+  };
+  saveLocalPrompts([created, ...loadLocalPrompts()]);
+
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from("prompts")
+        .insert({
+          prompt_text: promptText,
+          author_alias: created.authorAlias,
+          approved: true,
+        })
+        .select()
+        .single();
+      if (data) {
+        const row = data as PromptRow;
+        return {
+          id: row.id,
+          promptText: row.prompt_text,
+          authorAlias: row.author_alias,
+          approved: row.approved,
+          createdAt: row.created_at,
+        };
+      }
+    } catch {
+      // local persisted
+    }
+  }
+  return created;
+}
+
+export async function deletePrompt(
+  promptId: string
+): Promise<SyncMutationResult<PromptItem[]>> {
+  const next = loadLocalPrompts().filter((p) => p.id !== promptId);
+  saveLocalPrompts(next);
+  if (supabase) {
+    try {
+      const { error } = await supabase
+        .from("prompts")
+        .delete()
+        .eq("id", promptId);
+      if (error) {
+        return { items: next, cloudSynced: false, error: error.message };
+      }
+      return { items: next, cloudSynced: true };
+    } catch (err) {
+      return {
+        items: next,
+        cloudSynced: false,
+        error: err instanceof Error ? err.message : "Cloud delete failed",
+      };
+    }
+  }
+  return { items: next, cloudSynced: false };
 }
 
 export async function fetchResonanceMap(): Promise<
@@ -356,10 +652,9 @@ export async function getAdminSession(): Promise<AdminSession | null> {
       const { data } = await supabase.auth.getSession();
       if (data.session?.user) {
         return {
-          email: data.session.user.email || "admin@theunspoken.art",
-          name:
-            (data.session.user.user_metadata?.full_name as string) ||
-            "Calvin Selassie",
+          displayLabel: data.session.user.is_anonymous
+            ? "Anonymous"
+            : "Authenticated",
           mode: "supabase",
           signedInAt: new Date().toISOString(),
         };
@@ -379,42 +674,52 @@ export async function getAdminSession(): Promise<AdminSession | null> {
 export async function signInAdmin(
   identifier: string,
   password: string,
-  bypassForPreview = false
+  anonymousMode = false
 ): Promise<{ session: AdminSession | null; error?: string }> {
-  const cleanUser = identifier.trim() || "calvin@theunspoken.art";
+  const cleanUser = identifier.trim();
 
-  if (supabase && !bypassForPreview && password.trim().length > 0) {
+  if (
+    supabase &&
+    !anonymousMode &&
+    cleanUser.length > 0 &&
+    password.trim().length > 0
+  ) {
     const { data, error } = await supabase.auth.signInWithPassword({
       email: cleanUser,
       password,
     });
     if (!error && data.user) {
       const session: AdminSession = {
-        email: data.user.email || cleanUser,
-        name: "Calvin Selassie",
+        displayLabel: "Authenticated",
         mode: "supabase",
         signedInAt: new Date().toISOString(),
       };
       window.localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(session));
       return { session };
     }
-    if (error && !bypassForPreview) {
-      // If user hasn't created the Supabase Auth user yet, inform clearly while letting them use studio-local mode
+    if (error) {
       return {
         session: null,
-        error: `${error.message}. You can also enter Studio Preview Mode below while security is configured later.`,
+        error: `${error.message}. Or use Continue Anonymously below.`,
       };
     }
   }
 
-  const localSession: AdminSession = {
-    email: cleanUser,
-    name: cleanUser.includes("@") ? cleanUser.split("@")[0] : cleanUser,
+  if (supabase && anonymousMode) {
+    try {
+      await supabase.auth.signInAnonymously();
+    } catch {
+      // Anonymous auth may be disabled in project settings; fallback works with anon policies.
+    }
+  }
+
+  const anonSession: AdminSession = {
+    displayLabel: "Anonymous",
     mode: isSupabaseConfigured ? "supabase" : "studio-local",
     signedInAt: new Date().toISOString(),
   };
-  window.localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(localSession));
-  return { session: localSession };
+  window.localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify(anonSession));
+  return { session: anonSession };
 }
 
 export async function signOutAdmin(): Promise<void> {

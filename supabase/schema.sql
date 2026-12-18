@@ -1,4 +1,4 @@
--- The Unspoken — Supabase PostgreSQL Schema
+-- The Unspoken — Supabase PostgreSQL Schema & Storage Setup
 -- Run this in your Supabase SQL Editor to enable live cloud persistence.
 
 create extension if not exists "pgcrypto";
@@ -16,6 +16,14 @@ create table if not exists public.poems (
   margin_note text not null default '',
   mood_effect text not null default 'motes',
   audio_url text,
+  pdf_url text,
+  cover_image_url text,
+  layout_style text not null default 'free-verse',
+  translation_language text,
+  translation_title text,
+  translation_stanzas jsonb,
+  publish_at timestamptz,
+  view_count integer not null default 0,
   written_date text not null default '2025',
   stanzas jsonb not null default '[]'::jsonb,
   sort_order integer not null default 0,
@@ -23,6 +31,16 @@ create table if not exists public.poems (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Safe migrations if table already existed
+alter table public.poems add column if not exists pdf_url text;
+alter table public.poems add column if not exists cover_image_url text;
+alter table public.poems add column if not exists layout_style text not null default 'free-verse';
+alter table public.poems add column if not exists translation_language text;
+alter table public.poems add column if not exists translation_title text;
+alter table public.poems add column if not exists translation_stanzas jsonb;
+alter table public.poems add column if not exists publish_at timestamptz;
+alter table public.poems add column if not exists view_count integer not null default 0;
 
 -- 2. Reader Whispers (Sanctuary Guestbook & Reflections)
 create table if not exists public.whispers (
@@ -43,42 +61,101 @@ create table if not exists public.poem_resonances (
   updated_at timestamptz not null default now()
 );
 
+-- 4. "Words Left Unspoken" Reader Prompt Wall
+create table if not exists public.prompts (
+  id uuid primary key default gen_random_uuid(),
+  prompt_text text not null,
+  author_alias text not null default 'Anonymous',
+  approved boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
 -- Enable Row Level Security
 alter table public.poems enable row level security;
 alter table public.whispers enable row level security;
 alter table public.poem_resonances enable row level security;
+alter table public.prompts enable row level security;
 
--- Public Read Policies
+-- Public Read & Reader Interaction Policies
+drop policy if exists "Public can read published poems" on public.poems;
 create policy "Public can read published poems"
   on public.poems for select
   using (published = true or auth.role() = 'authenticated');
 
+drop policy if exists "Public can read whispers" on public.whispers;
 create policy "Public can read whispers"
   on public.whispers for select
   using (true);
 
+drop policy if exists "Public can leave whispers" on public.whispers;
 create policy "Public can leave whispers"
   on public.whispers for insert
   with check (char_length(message) > 0 and char_length(message) <= 240);
 
+drop policy if exists "Public can read resonances" on public.poem_resonances;
 create policy "Public can read resonances"
   on public.poem_resonances for select
   using (true);
 
+drop policy if exists "Public can update resonances" on public.poem_resonances;
 create policy "Public can update resonances"
   on public.poem_resonances for all
   using (true)
   with check (true);
 
--- Authenticated Admin Policies for Poems & Whisper Moderation
--- Note: Restrict further to specific admin emails before broad production launch.
-create policy "Authenticated admins can manage poems"
+drop policy if exists "Public can read approved prompts" on public.prompts;
+create policy "Public can read approved prompts"
+  on public.prompts for select
+  using (true);
+
+drop policy if exists "Public can submit prompts" on public.prompts;
+create policy "Public can submit prompts"
+  on public.prompts for insert
+  with check (char_length(prompt_text) > 0 and char_length(prompt_text) <= 220);
+
+-- Admin Policies (Temporarily open to anon + authenticated for anonymous /zxc console)
+-- When locking down security later, drop these and restrict `to authenticated` with your admin email:
+--   using (auth.jwt() ->> 'email' = 'your-admin-email@example.com')
+drop policy if exists "Authenticated admins can manage poems" on public.poems;
+drop policy if exists "Anonymous console can manage poems" on public.poems;
+create policy "Anonymous console can manage poems"
   on public.poems for all
-  to authenticated
+  to anon, authenticated
   using (true)
   with check (true);
 
-create policy "Authenticated admins can delete whispers"
+drop policy if exists "Authenticated admins can delete whispers" on public.whispers;
+drop policy if exists "Anonymous console can delete whispers" on public.whispers;
+create policy "Anonymous console can delete whispers"
   on public.whispers for delete
-  to authenticated
+  to anon, authenticated
   using (true);
+
+drop policy if exists "Anonymous console can manage prompts" on public.prompts;
+create policy "Anonymous console can manage prompts"
+  on public.prompts for all
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+-- 5. Storage Bucket for PDF Poems, Audio Recitations & Cover Art
+insert into storage.buckets (id, name, public)
+values ('poems-media', 'poems-media', true)
+on conflict (id) do nothing;
+
+drop policy if exists "Public read poems-media" on storage.objects;
+create policy "Public read poems-media"
+  on storage.objects for select
+  using (bucket_id = 'poems-media');
+
+drop policy if exists "Console upload poems-media" on storage.objects;
+create policy "Console upload poems-media"
+  on storage.objects for insert
+  to anon, authenticated
+  with check (bucket_id = 'poems-media');
+
+drop policy if exists "Console update poems-media" on storage.objects;
+create policy "Console update poems-media"
+  on storage.objects for update
+  to anon, authenticated
+  using (bucket_id = 'poems-media');

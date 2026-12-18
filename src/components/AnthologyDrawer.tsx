@@ -1,31 +1,63 @@
 import React, { useMemo, useState } from "react";
-import { Bookmark, Check, Search, X } from "lucide-react";
-import type { PoemItem } from "../data/poems";
+import {
+  Bookmark,
+  Check,
+  Compass,
+  Feather,
+  Moon,
+  Printer,
+  Search,
+  Sparkles,
+  X,
+} from "lucide-react";
+import {
+  MOOD_JOURNEYS,
+  type MoodJourney,
+  type PoemItem,
+  type PromptItem,
+} from "../data/poems";
 
 interface AnthologyDrawerProps {
   open: boolean;
   poems: PoemItem[];
   readIds: string[];
+  midnightReadIds: string[];
   bookmarkedIds: string[];
+  highlightsCount: number;
   savedStanzas: { poemId: string; poemTitle: string; lines: string[] }[];
+  prompts: PromptItem[];
   onClose: () => void;
   onSelectPoem: (poem: PoemItem) => void;
   onRemoveSavedStanza: (index: number) => void;
+  onStartJourney: (journey: MoodJourney) => void;
+  onSubmitPrompt: (text: string, alias: string) => Promise<void>;
+  onPrintChapbook: (poemsToPrint: PoemItem[]) => void;
 }
 
 export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
   open,
   poems,
   readIds,
+  midnightReadIds,
   bookmarkedIds,
+  highlightsCount,
   savedStanzas,
+  prompts,
   onClose,
   onSelectPoem,
   onRemoveSavedStanza,
+  onStartJourney,
+  onSubmitPrompt,
+  onPrintChapbook,
 }) => {
   const [query, setQuery] = useState("");
   const [themeFilter, setThemeFilter] = useState<string>("All");
-  const [tab, setTab] = useState<"anthology" | "saved">("anthology");
+  const [tab, setTab] = useState<"anthology" | "journeys" | "prompts" | "saved">(
+    "anthology"
+  );
+  const [promptInput, setPromptInput] = useState("");
+  const [promptAlias, setPromptAlias] = useState("");
+  const [submittingPrompt, setSubmittingPrompt] = useState(false);
 
   const themes = useMemo(() => {
     const unique = Array.from(new Set(poems.map((p) => p.theme)));
@@ -38,13 +70,11 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
       const matchesTheme = themeFilter === "All" || p.theme === themeFilter;
       if (!matchesTheme) return false;
       if (!q) return true;
-      const bodyText = p.stanzas.flat().join(" ").toLowerCase();
       return (
         p.title.toLowerCase().includes(q) ||
         p.theme.toLowerCase().includes(q) ||
-        p.excerpt.toLowerCase().includes(q) ||
         p.volume.toLowerCase().includes(q) ||
-        bodyText.includes(q)
+        p.number.toLowerCase().includes(q)
       );
     });
   }, [poems, query, themeFilter]);
@@ -59,6 +89,42 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
     return Array.from(groups.entries());
   }, [filtered]);
 
+  const favoriteMood = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of poems) {
+      if (readIds.includes(p.id) || bookmarkedIds.includes(p.id)) {
+        counts.set(p.theme, (counts.get(p.theme) ?? 0) + 1);
+      }
+    }
+    let best = "Solitude";
+    let bestScore = 0;
+    for (const [k, v] of counts) {
+      if (v > bestScore) {
+        best = k;
+        bestScore = v;
+      }
+    }
+    return best;
+  }, [poems, readIds, bookmarkedIds]);
+
+  const estimatedMinutes = useMemo(() => {
+    return poems
+      .filter((p) => readIds.includes(p.id))
+      .reduce((sum, p) => sum + (parseInt(p.time, 10) || 3), 0);
+  }, [poems, readIds]);
+
+  const handlePromptForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!promptInput.trim() || submittingPrompt) return;
+    setSubmittingPrompt(true);
+    try {
+      await onSubmitPrompt(promptInput.trim(), promptAlias.trim() || "Anonymous");
+      setPromptInput("");
+    } finally {
+      setSubmittingPrompt(false);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -66,11 +132,11 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
       className="fixed inset-0 z-50 flex justify-start bg-black/72"
       role="dialog"
       aria-modal="true"
-      aria-label="Anthology Index & Saved Verses"
+      aria-label="Anthology Index, Journeys & Saved Verses"
       onClick={onClose}
     >
       <aside
-        className="w-[min(460px,100vw)] h-full border-r flex flex-col bg-[#0F0A0C] border-[#DFA69E]/26 text-[#F3E1D3] light:bg-[#FBF7F2] light:border-[#8A5C5A]/26 light:text-[#1C1618] shadow-2xl"
+        className="w-[min(480px,100vw)] h-full border-r flex flex-col bg-[#0F0A0C] border-[#DFA69E]/26 text-[#F3E1D3] light:bg-[#FBF7F2] light:border-[#8A5C5A]/26 light:text-[#1C1618] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -94,32 +160,31 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
         </div>
 
         {/* Mode Tabs */}
-        <div className="px-6 pt-3 pb-2 flex items-center gap-2 border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/12">
-          <button
-            type="button"
-            onClick={() => setTab("anthology")}
-            className={`px-3 py-1.5 text-xs font-sans tracking-wider uppercase cursor-pointer transition-colors ${
-              tab === "anthology"
-                ? "bg-[#DFA69E] text-[#0E090B] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
-                : "text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52]"
-            }`}
-          >
-            Volumes ({poems.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("saved")}
-            className={`px-3 py-1.5 text-xs font-sans tracking-wider uppercase cursor-pointer transition-colors ${
-              tab === "saved"
-                ? "bg-[#DFA69E] text-[#0E090B] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
-                : "text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52]"
-            }`}
-          >
-            Saved Verses ({bookmarkedIds.length + savedStanzas.length})
-          </button>
+        <div className="px-6 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/12">
+          {(
+            [
+              ["anthology", `Titles (${poems.length})`],
+              ["journeys", "Mood Journeys"],
+              ["prompts", "Unspoken Wall"],
+              ["saved", "Milestones"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`px-2.5 py-1.5 text-[11px] font-sans tracking-wider uppercase cursor-pointer whitespace-nowrap transition-colors ${
+                tab === id
+                  ? "bg-[#DFA69E] text-[#0E090B] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                  : "text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        {tab === "anthology" ? (
+        {tab === "anthology" && (
           <>
             {/* Search & Mood Filters */}
             <div className="px-6 py-4 space-y-3 border-b border-[#DFA69E]/15 light:border-[#8A5C5A]/15">
@@ -129,7 +194,7 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search titles, verses, or moods..."
+                  placeholder="Search poem titles, volumes, or moods..."
                   className="w-full pl-9 pr-3 py-2 text-sm bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] placeholder:text-[#CBB3AC]/60 light:bg-white/70 light:border-[#8A5C5A]/25 light:text-[#1C1618] light:placeholder:text-[#5D4F52]/60"
                 />
               </div>
@@ -151,18 +216,29 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
               </div>
             </div>
 
-            {/* Volume Groups */}
+            {/* Volume Groups (Titles Only — taps fly into 3D PDF Reader) */}
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6">
               {volumes.length === 0 ? (
                 <p className="text-sm text-[#CBB3AC] light:text-[#5D4F52] py-8 text-center">
-                  No poems matched your search.
+                  No titles matched your filter.
                 </p>
               ) : (
                 volumes.map(([volName, list]) => (
                   <section key={volName} className="space-y-2.5">
-                    <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
-                      {volName}
-                    </h3>
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                        {volName}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => onPrintChapbook(list)}
+                        className="inline-flex items-center gap-1 text-[10px] font-sans uppercase tracking-wider text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52] cursor-pointer"
+                        title="Print this volume as A5 PDF Chapbook"
+                      >
+                        <Printer className="w-3 h-3" />
+                        Print Volume
+                      </button>
+                    </div>
                     <div className="divide-y divide-[#DFA69E]/12 light:divide-[#8A5C5A]/15 border-t border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/15">
                       {list.map((poem) => {
                         const isRead = readIds.includes(poem.id);
@@ -175,7 +251,7 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
                               onSelectPoem(poem);
                               onClose();
                             }}
-                            className="w-full py-3.5 text-left group cursor-pointer flex items-start justify-between gap-3"
+                            className="w-full py-3.5 text-left group cursor-pointer flex items-center justify-between gap-3"
                           >
                             <div className="min-w-0">
                               <div className="flex items-center gap-2 text-xs text-[#CBB3AC] light:text-[#5D4F52]">
@@ -186,15 +262,20 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
                                 <span>{poem.theme}</span>
                                 <span aria-hidden="true">&middot;</span>
                                 <span>{poem.time}</span>
+                                {poem.pdfUrl && (
+                                  <>
+                                    <span aria-hidden="true">&middot;</span>
+                                    <span className="uppercase text-[10px] text-[#DFA69E] light:text-[#9A5B58]">
+                                      PDF
+                                    </span>
+                                  </>
+                                )}
                               </div>
                               <p className="font-heading text-xl text-[#F3E1D3] group-hover:text-[#DFA69E] light:text-[#1C1618] light:group-hover:text-[#9A5B58] transition-colors mt-0.5 truncate">
                                 {poem.title}
                               </p>
-                              <p className="font-sans text-xs text-[#CBB3AC]/85 light:text-[#5D4F52] line-clamp-1 mt-0.5">
-                                {poem.excerpt}
-                              </p>
                             </div>
-                            <div className="flex items-center gap-2 shrink-0 pt-1">
+                            <div className="flex items-center gap-2 shrink-0">
                               {isRead && (
                                 <span
                                   title="Read"
@@ -216,12 +297,162 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
               )}
             </div>
           </>
-        ) : (
+        )}
+
+        {tab === "journeys" && (
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
+            <p className="text-xs font-sans leading-relaxed text-[#CBB3AC] light:text-[#5D4F52]">
+              Guided Mood Journeys glide the 3D camera across matching folios and shift ambient particles into an intentional reading sequence.
+            </p>
+            <div className="space-y-3">
+              {MOOD_JOURNEYS.map((j) => {
+                const count = j.poemIds.filter((id) =>
+                  poems.some((p) => p.id === id)
+                ).length;
+                return (
+                  <div
+                    key={j.id}
+                    className="p-4 border border-[#DFA69E]/22 light:border-[#8A5C5A]/22 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between text-[11px] font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
+                      <span>{j.mood} atmosphere</span>
+                      <span>{Math.max(1, count)} stops</span>
+                    </div>
+                    <h3 className="font-heading text-2xl">{j.title}</h3>
+                    <p className="font-sans text-xs text-[#CBB3AC] light:text-[#5D4F52]">
+                      {j.subtitle}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onStartJourney(j);
+                        onClose();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-sans font-semibold uppercase tracking-wider bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] cursor-pointer"
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      Begin Journey
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {tab === "prompts" && (
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+            <form onSubmit={(e) => void handlePromptForm(e)} className="space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
+                <Feather className="w-3.5 h-3.5" />
+                <span>Words Left Unspoken</span>
+              </div>
+              <p className="text-xs text-[#CBB3AC] light:text-[#5D4F52]">
+                Leave one anonymous sentence you never got to send. The author draws future anthology pieces from these notes.
+              </p>
+              <textarea
+                rows={2}
+                maxLength={180}
+                value={promptInput}
+                onChange={(e) => setPromptInput(e.target.value)}
+                placeholder="One honest sentence you never said aloud..."
+                className="w-full px-3 py-2 text-xs bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] light:bg-white light:border-[#8A5C5A]/25 light:text-[#1C1618] resize-none"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={promptAlias}
+                  onChange={(e) => setPromptAlias(e.target.value)}
+                  placeholder="Initials or Anonymous"
+                  className="w-40 px-2.5 py-1.5 text-xs bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] light:bg-white light:border-[#8A5C5A]/25 light:text-[#1C1618]"
+                />
+                <button
+                  type="submit"
+                  disabled={!promptInput.trim() || submittingPrompt}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-sans font-semibold uppercase tracking-wider bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] disabled:opacity-45 cursor-pointer"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  {submittingPrompt ? "Leaving..." : "Pin Prompt"}
+                </button>
+              </div>
+            </form>
+
+            <div className="pt-4 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 space-y-3">
+              {prompts.filter((p) => p.approved).map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3.5 border border-[#DFA69E]/18 light:border-[#8A5C5A]/18 space-y-1.5"
+                >
+                  <p className="font-heading italic text-base leading-snug">
+                    “{item.promptText}”
+                  </p>
+                  <div className="text-[11px] font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
+                    &mdash; {item.authorAlias}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {tab === "saved" && (
           <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+            {/* Silent Hours Milestones */}
+            <section className="p-4 border border-[#DFA69E]/22 light:border-[#8A5C5A]/22 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="font-sans text-xs tracking-[0.18em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                  Silent Hours Milestones
+                </span>
+                <Moon className="w-3.5 h-3.5 text-[#DFA69E] light:text-[#9A5B58]" />
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <div className="text-[#CBB3AC] light:text-[#5D4F52]">Poems Read</div>
+                  <div className="font-mono text-xl mt-0.5">
+                    {readIds.length}/{poems.length}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#CBB3AC] light:text-[#5D4F52]">Midnight Reads</div>
+                  <div className="font-mono text-xl mt-0.5">
+                    {midnightReadIds.length}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#CBB3AC] light:text-[#5D4F52]">Quiet Time</div>
+                  <div className="font-mono text-xl mt-0.5">{estimatedMinutes}m</div>
+                </div>
+                <div>
+                  <div className="text-[#CBB3AC] light:text-[#5D4F52]">Lines Highlighted</div>
+                  <div className="font-mono text-xl mt-0.5">{highlightsCount}</div>
+                </div>
+              </div>
+              <div className="text-[11px] text-[#CBB3AC] light:text-[#5D4F52]">
+                Resonant Mood: <strong className="text-[#DFA69E] light:text-[#9A5B58]">{favoriteMood}</strong>
+              </div>
+            </section>
+
             <section className="space-y-2.5">
-              <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
-                Bookmarked Poems
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="font-sans text-xs tracking-[0.2em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                  Bookmarked Poems
+                </h3>
+                {bookmarkedIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onPrintChapbook(
+                        poems.filter((p) => bookmarkedIds.includes(p.id))
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] font-sans uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58] hover:underline cursor-pointer"
+                  >
+                    <Printer className="w-3 h-3" />
+                    Print Bookmarks
+                  </button>
+                )}
+              </div>
               {bookmarkedIds.length === 0 ? (
                 <p className="text-sm text-[#CBB3AC] light:text-[#5D4F52]">
                   Bookmark any poem while reading to keep it close here.
@@ -258,7 +489,7 @@ export const AnthologyDrawer: React.FC<AnthologyDrawerProps> = ({
               </h3>
               {savedStanzas.length === 0 ? (
                 <p className="text-sm text-[#CBB3AC] light:text-[#5D4F52]">
-                  Click the save icon beside any stanza while reading to collect lines that resonated.
+                  Save any stanza while reading to collect lines that resonated.
                 </p>
               ) : (
                 <div className="space-y-3">

@@ -13,9 +13,12 @@ export interface PoemFolioHandle {
   hitProxy: THREE.Mesh;
   focusPosition: THREE.Vector3;
   cameraPosition: THREE.Vector3;
+  setWhisperCount: (count: number) => void;
   setHoverState: (hovered: boolean, selected: boolean, elapsed: number) => void;
   dispose: () => void;
 }
+
+const _fireflyDummy = new THREE.Object3D();
 
 export function createPoemFolio(
   poem: PoemItem,
@@ -66,6 +69,13 @@ export function createPoemFolio(
     map: shadowTex,
     transparent: true,
     opacity: 0.45,
+    depthWrite: false,
+  });
+
+  const fireflyMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#f3c7b4"),
+    transparent: true,
+    opacity: 0.78,
     depthWrite: false,
   });
 
@@ -176,6 +186,29 @@ export function createPoemFolio(
   spinePin.position.set(0, 0, 0.015);
   folioFloatingGroup.add(spinePin);
 
+  // 5b. Whisper Firefly Constellation (up to 16 orbiting luminous specks per folio)
+  const maxFireflies = 16;
+  let activeFireflies = 3;
+  const fireflyGeo = new THREE.OctahedronGeometry(0.022, 0);
+  geometries.push(fireflyGeo);
+  const fireflyMesh = new THREE.InstancedMesh(
+    fireflyGeo,
+    fireflyMat,
+    maxFireflies
+  );
+  fireflyMesh.frustumCulled = false;
+  const fireflySeeds = Array.from({ length: maxFireflies }, (_, idx) => ({
+    radius: 0.92 + (idx % 4) * 0.18,
+    speed: 0.45 + (idx % 5) * 0.12,
+    phase: (idx / maxFireflies) * Math.PI * 2,
+    yBase: 1.25 + ((idx * 0.37) % 0.85),
+  }));
+  group.add(fireflyMesh);
+
+  const setWhisperCount = (count: number) => {
+    activeFireflies = Math.min(maxFireflies, Math.max(2, 2 + count * 2));
+  };
+
   // 6. Invisible simplified raycast proxy on Layer 1
   const proxyGeo = new THREE.BoxGeometry(1.75, 1.35, 0.75);
   geometries.push(proxyGeo);
@@ -206,6 +239,26 @@ export function createPoemFolio(
     haloMat.opacity = THREE.MathUtils.lerp(haloMat.opacity, targetOpacity, 0.12);
     const scale = selected ? 1.12 : hovered ? 1.06 : 1.0;
     haloMesh.scale.setScalar(THREE.MathUtils.lerp(haloMesh.scale.x, scale, 0.12));
+
+    // Orbit whisper firefly constellation
+    for (let i = 0; i < maxFireflies; i++) {
+      if (i < activeFireflies) {
+        const s = fireflySeeds[i];
+        const angle = elapsed * s.speed + s.phase;
+        _fireflyDummy.position.set(
+          Math.cos(angle) * s.radius,
+          s.yBase + Math.sin(elapsed * 1.4 + s.phase) * 0.14,
+          Math.sin(angle) * s.radius * 0.65
+        );
+        const pulseScale = hovered || selected ? 1.35 : 0.85;
+        _fireflyDummy.scale.setScalar(pulseScale);
+      } else {
+        _fireflyDummy.scale.setScalar(0);
+      }
+      _fireflyDummy.updateMatrix();
+      fireflyMesh.setMatrixAt(i, _fireflyDummy.matrix);
+    }
+    fireflyMesh.instanceMatrix.needsUpdate = true;
   };
 
   const dispose = () => {
@@ -215,6 +268,7 @@ export function createPoemFolio(
     rightMat.dispose();
     haloMat.dispose();
     shadowMat.dispose();
+    fireflyMat.dispose();
     proxyMat.dispose();
     leftTex.dispose();
     rightTex.dispose();
@@ -228,6 +282,7 @@ export function createPoemFolio(
     hitProxy,
     focusPosition,
     cameraPosition,
+    setWhisperCount,
     setHoverState,
     dispose,
   };

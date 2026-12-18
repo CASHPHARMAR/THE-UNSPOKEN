@@ -11,7 +11,7 @@ export interface SanctuaryEnvironmentHandle {
   deskFocusPosition: THREE.Vector3;
   deskCameraPosition: THREE.Vector3;
   studyProxies: THREE.Mesh[];
-  update: (elapsed: number, mood: MoodEffect) => void;
+  update: (elapsed: number, mood: MoodEffect, candleWarmth?: number) => void;
   dispose: () => void;
 }
 
@@ -247,12 +247,41 @@ export function createSanctuaryEnvironment(
   waxSeal.position.set(-1.05, 1.124, 0.16);
   deskGroup.add(waxSeal);
 
+  // Brass Candle Holder + Ivory Candle + Glowing Flame on Desk
+  const candleHolderGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.04, 20);
+  const candleStickGeo = new THREE.CylinderGeometry(0.045, 0.048, 0.24, 16);
+  const flameGeo = new THREE.ConeGeometry(0.022, 0.075, 10);
+  geometries.push(candleHolderGeo, candleStickGeo, flameGeo);
+
+  const candleMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color("#f0e6da"),
+    roughness: 0.78,
+    metalness: 0.02,
+  });
+  const flameMat = new THREE.MeshBasicMaterial({
+    color: new THREE.Color("#ffb56b"),
+  });
+  localMaterials.push(candleMat, flameMat);
+
+  const candleHolder = new THREE.Mesh(candleHolderGeo, mats.antiqueBrass);
+  candleHolder.position.set(1.18, 1.12, -0.42);
+  deskGroup.add(candleHolder);
+
+  const candleStick = new THREE.Mesh(candleStickGeo, candleMat);
+  candleStick.position.set(1.18, 1.24, -0.42);
+  candleStick.castShadow = true;
+  deskGroup.add(candleStick);
+
+  const flameMesh = new THREE.Mesh(flameGeo, flameMat);
+  flameMesh.position.set(1.18, 1.4, -0.42);
+  deskGroup.add(flameMesh);
+
   // Interactive Layer 1 Proxy Meshes on Desk Objects
   const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
   localMaterials.push(proxyMat);
 
   const addStudyProxy = (
-    artifactId: StudyArtifact["id"],
+    artifactId: StudyArtifact["id"] | "candle",
     size: [number, number, number],
     pos: [number, number, number]
   ) => {
@@ -269,6 +298,7 @@ export function createSanctuaryEnvironment(
   addStudyProxy("pen", [0.8, 0.45, 0.7], [0.75, 1.24, 0.02]);
   addStudyProxy("envelope", [0.7, 0.35, 0.55], [-1.05, 1.22, 0.16]);
   addStudyProxy("colophon", [1.45, 0.32, 1.0], [-0.22, 1.22, 0.05]);
+  addStudyProxy("candle", [0.42, 0.55, 0.42], [1.18, 1.32, -0.42]);
 
   // 5. Instanced Floating Dust / Ember / Dawn Motes (160 particles, zero GC)
   const dustCount = 160;
@@ -394,8 +424,14 @@ export function createSanctuaryEnvironment(
 
   let rainAlpha = 0;
 
-  const update = (elapsed: number, mood: MoodEffect) => {
+  const update = (elapsed: number, mood: MoodEffect, candleWarmth = 1) => {
     const emberLift = mood === "embers" ? 0.55 : mood === "dawn" ? 0.35 : 0;
+    flameMesh.scale.set(
+      0.85 + candleWarmth * 0.25,
+      (0.75 + candleWarmth * 0.45) * (0.94 + Math.sin(elapsed * 9.3) * 0.08),
+      0.85 + candleWarmth * 0.25
+    );
+    flameMesh.visible = candleWarmth > 0.08;
 
     for (let i = 0; i < dustCount; i++) {
       const s = dustSeeds[i];

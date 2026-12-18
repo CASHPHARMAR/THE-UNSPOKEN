@@ -1,15 +1,18 @@
 import React, { useState } from "react";
 import {
   BookOpen,
+  Compass,
   Film,
+  Flame,
   ListMusic,
   Moon,
   SlidersHorizontal,
   Sun,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
-import type { MoodEffect, PoemItem } from "../data/poems";
+import type { MoodEffect, MoodJourney, PoemItem } from "../data/poems";
 import type { SoundscapeLevels } from "../audio/SoundscapeEngine";
 import type { QualityTier } from "../three/UnspokenSceneManager";
 
@@ -23,6 +26,8 @@ interface ControlDockProps {
   theme: "dark" | "light";
   qualityTier: QualityTier;
   moodEffect: MoodEffect;
+  candleWarmth: number;
+  activeJourney: { journey: MoodJourney; stepIndex: number } | null;
   soundMuted: boolean;
   soundLevels: SoundscapeLevels;
   onToggleCollapse: () => void;
@@ -34,9 +39,12 @@ interface ControlDockProps {
   onToggleTheme: () => void;
   onChangeQuality: (tier: QualityTier) => void;
   onChangeMood: (mood: MoodEffect) => void;
+  onChangeCandleWarmth: (warmth: number) => void;
   onTurnHeroPage: () => void;
   onOpenAnthology: () => void;
   onOpenArchive: () => void;
+  onNextJourneyStop: () => void;
+  onExitJourney: () => void;
   onToggleMute: () => void;
   onChangeSoundLevels: (levels: SoundscapeLevels) => void;
 }
@@ -51,6 +59,8 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   theme,
   qualityTier,
   moodEffect,
+  candleWarmth,
+  activeJourney,
   soundMuted,
   soundLevels,
   onToggleCollapse,
@@ -62,9 +72,12 @@ export const ControlDock: React.FC<ControlDockProps> = ({
   onToggleTheme,
   onChangeQuality,
   onChangeMood,
+  onChangeCandleWarmth,
   onTurnHeroPage,
   onOpenAnthology,
   onOpenArchive,
+  onNextJourneyStop,
+  onExitJourney,
   onToggleMute,
   onChangeSoundLevels,
 }) => {
@@ -88,6 +101,38 @@ export const ControlDock: React.FC<ControlDockProps> = ({
       className="fixed bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center pointer-events-none"
       style={{ width: "min(960px, 95vw)" }}
     >
+      {/* Active Guided Mood Journey Banner */}
+      {!collapsed && activeJourney && (
+        <div className="pointer-events-auto mb-2 px-4 py-2 border shadow-xl bg-[#0F0A0C]/95 border-[#DFA69E]/35 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/35 light:text-[#1C1618] flex flex-wrap items-center justify-between gap-3 w-[min(560px,92vw)] text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <Compass className="w-3.5 h-3.5 text-[#DFA69E] light:text-[#9A5B58] shrink-0" />
+            <span className="font-heading text-base truncate">
+              {activeJourney.journey.title}
+            </span>
+            <span className="font-mono text-[11px] text-[#DFA69E] light:text-[#9A5B58]">
+              ({activeJourney.stepIndex + 1}/{activeJourney.journey.poemIds.length})
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onNextJourneyStop}
+              className="px-2.5 py-1 uppercase tracking-wider font-semibold bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] cursor-pointer"
+            >
+              Next Stop &rarr;
+            </button>
+            <button
+              type="button"
+              onClick={onExitJourney}
+              className="p-1 border border-[#DFA69E]/25 light:border-[#8A5C5A]/25 cursor-pointer"
+              aria-label="Exit mood journey"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Compact Popover Drawer Above Dock */}
       {!collapsed && openPopover === "audio" && (
         <div className="pointer-events-auto mb-2 w-[min(360px,92vw)] border p-4 shadow-2xl bg-[#0F0A0C]/96 border-[#DFA69E]/28 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/28 light:text-[#1C1618]">
@@ -179,6 +224,24 @@ export const ControlDock: React.FC<ControlDockProps> = ({
               )}
             </button>
           </div>
+
+          <label className="flex items-center justify-between gap-3 text-xs">
+            <span className="inline-flex items-center gap-1.5 text-[#CBB3AC] light:text-[#5D4F52]">
+              <Flame className="w-3.5 h-3.5 text-[#DFA69E] light:text-[#9A5B58]" />
+              Candlelight
+            </span>
+            <input
+              type="range"
+              min={20}
+              max={100}
+              value={Math.round(candleWarmth * 100)}
+              onChange={(e) => onChangeCandleWarmth(Number(e.target.value) / 100)}
+              className="unspoken-slider flex-1 max-w-[170px]"
+            />
+            <span className="w-9 text-right font-mono tabular-nums text-[#DFA69E] light:text-[#9A5B58]">
+              {Math.round(candleWarmth * 100)}%
+            </span>
+          </label>
 
           <div className="flex items-center justify-between gap-3 text-xs">
             <span className="text-[#CBB3AC] light:text-[#5D4F52]">3D Particles</span>
@@ -345,14 +408,14 @@ export const ControlDock: React.FC<ControlDockProps> = ({
           </div>
         </div>
 
-        {/* Row 2: Anthology Index Trigger + Quick Poem Folio Selector */}
+        {/* Row 2: Anthology Index Trigger + Title-Only Folio Selector */}
         <div className="mt-2 pt-2 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 flex items-center justify-between gap-2 overflow-x-auto">
           <button
             type="button"
             onClick={onOpenAnthology}
             className="font-sans text-[11px] tracking-[0.18em] uppercase whitespace-nowrap shrink-0 text-[#DFA69E] light:text-[#9A5B58] hover:underline cursor-pointer"
           >
-            Index &amp; Saved &rarr;
+            Titles &amp; Journeys &rarr;
           </button>
           <div className="flex items-center gap-1.5">
             {poems.map((poem) => {
@@ -367,7 +430,7 @@ export const ControlDock: React.FC<ControlDockProps> = ({
                       ? "border-[#DFA69E] bg-[#DFA69E] text-[#0E090B] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58] light:text-[#FBF7F2]"
                       : "border-[#DFA69E]/20 text-[#F3E1D3] hover:border-[#DFA69E] light:border-[#8A5C5A]/20 light:text-[#1C1618] light:hover:border-[#9A5B58]"
                   }`}
-                  title={poem.title}
+                  title={`Open ${poem.title}`}
                 >
                   {poem.number}. {poem.title}
                 </button>

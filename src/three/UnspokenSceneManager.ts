@@ -24,10 +24,13 @@ export interface SceneCallbacks {
     screenPos?: { x: number; y: number }
   ) => void;
   onStudyArtifactHover?: (
-    artifactId: StudyArtifact["id"] | null,
+    artifactId: StudyArtifact["id"] | "candle" | null,
     screenPos?: { x: number; y: number }
   ) => void;
   onStudyArtifactSelect?: (artifactId: StudyArtifact["id"]) => void;
+  onCandleCycle?: (warmth: number) => void;
+  onHeroBookFlip?: () => void;
+  onSpatialPanChange?: (pan: number) => void;
   onContextLostChange: (lost: boolean) => void;
   onReady: () => void;
 }
@@ -108,7 +111,12 @@ export class UnspokenSceneManager {
 
   private focusedPoemId: string | null = null;
   private hoveredPoemId: string | null = null;
-  private hoveredArtifactId: StudyArtifact["id"] | null = null;
+  private hoveredArtifactId: StudyArtifact["id"] | "candle" | null = null;
+  private candleWarmth = 1.0;
+  private whisperCounts: Record<string, number> = {};
+  private draggingHeroBook = false;
+  private heroDragStartX = 0;
+  private lastSpatialPan = 0;
   private userControlling = false;
   private manualCameraHold = false;
   private lastRaycastTime = 0;
@@ -281,9 +289,21 @@ export class UnspokenSceneManager {
         this.maxAniso,
         this.mats
       );
+      folio.setWhisperCount(this.whisperCounts[poem.id] ?? 1);
       this.folios.push(folio);
       this.scene.add(folio.group);
     });
+  }
+
+  public setWhisperCounts(counts: Record<string, number>) {
+    this.whisperCounts = counts;
+    for (const f of this.folios) {
+      f.setWhisperCount(counts[f.poem.id] ?? 1);
+    }
+  }
+
+  public setCandleWarmth(warmth: number) {
+    this.candleWarmth = THREE.MathUtils.clamp(warmth, 0.15, 1.0);
   }
 
   public setTheme(theme: "dark" | "light") {
@@ -360,12 +380,18 @@ export class UnspokenSceneManager {
 
   private getHitTarget():
     | { type: "folio"; folio: PoemFolioHandle }
-    | { type: "study"; artifactId: StudyArtifact["id"]; worldPos: THREE.Vector3 }
+    | {
+        type: "study";
+        artifactId: StudyArtifact["id"] | "candle";
+        worldPos: THREE.Vector3;
+      }
+    | { type: "heroBook" }
     | null {
     this.raycaster.setFromCamera(_pointer, this.camera);
     const targets: THREE.Object3D[] = [
       ...this.folios.map((f) => f.hitProxy),
       ...this.sanctuary.studyProxies,
+      this.heroBook.hitProxy,
     ];
     const hits = this.raycaster.intersectObjects(targets, false);
     if (hits.length === 0) return null;
@@ -378,16 +404,27 @@ export class UnspokenSceneManager {
     }
     const artifactId = hitObj.userData.studyArtifactId as
       | StudyArtifact["id"]
+      | "candle"
       | undefined;
     if (artifactId) {
       const worldPos = new THREE.Vector3();
       hitObj.getWorldPosition(worldPos);
       return { type: "study", artifactId, worldPos };
     }
+    if (hitObj.userData.isHeroBook) {
+      return { type: "heroBook" };
+    }
     return null;
   }
 
   private handlePointerMove = (e: PointerEvent) => {
+    if (this.draggingHeroBook) {
+      const dx = this.heroDragStartX - e.clientX;
+      const t = THREE.MathUtils.clamp(dx / 220, 0.02, 0.98);
+      this.heroBook.setManualFlipProgress(t);
+      return;
+    }
+
     const now = performance.now();
     if (now - this.lastRaycastTime < 45) return;
     this.lastRaycastTime = now;
@@ -430,12 +467,35 @@ export class UnspokenSceneManager {
 
   private handlePointerDown = (e: PointerEvent) => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.updatePointer(e);
+    const hit = this.getHitTarget();
+    if (hit?.type === "heroBook" && this.smoothProgress >= 0.14 && this.smoothProgress <= 0.48) {
+      this.draggingHeroBook = true;
+      this.heroDragStartX = e.clientX;
+      this.controls.enabled = false;
+      this.renderer.domElement.style.cursor = "ew-resize";
+      return;
+    }
+
     if (!this.hoveredPoemId && !this.hoveredArtifactId) {
       this.renderer.domElement.style.cursor = "grabbing";
     }
   };
 
   private handlePointerUp = (e: PointerEvent) => {
+    if (this.draggingHeroBook) {
+      const dx = this.heroDragStartX - e.clientX;
+      this.draggingHeroBook = false;
+      this.controls.enabled = true;
+      const didTurn = dx > 60;
+      this.heroBook.setManualFlipProgress(null, didTurn);
+      if (didTurn) {
+        this.callbacks.onHeroBookFlip?.();
+      }
+      this.renderer.domElement.style.cursor = "grab";
+      return;
+    }
+
     this.renderer.domElement.style.cursor =
       this.hoveredPoemId || this.hoveredArtifactId ? "pointer" : "grab";
     const dx = e.clientX - this.pointerDownPos.x;
@@ -448,7 +508,13 @@ export class UnspokenSceneManager {
       this.focusPoem(hit.folio.poem.id);
       this.callbacks.onPoemSelect(hit.folio.poem);
     } else if (hit?.type === "study") {
-      this.callbacks.onStudyArtifactSelect?.(hit.artifactId);
+      if (hit.artifactId === "candle") {
+        this.candleWarmth =
+          this.candleWarmth > 0.8 ? 0.55 : this.candleWarmth > 0.4 ? 0.22 : 1.0;
+        this.callbacks.onCandleCycle?.(this.candleWarmth);
+      } else {
+        this.callbacks.onStudyArtifactSelect?.(hit.artifactId);
+      }
     }
   };
 
@@ -627,13 +693,21 @@ export class UnspokenSceneManager {
         delta
       );
 
-      // Organic candle-flicker modulation on Sanctuary point lights
+      // Organic candle-flicker modulation scaled by interactive desk candle dimmer
       const flicker = this.reducedMotion
         ? 0
         : Math.sin(elapsed * 5.2) * 0.14 + Math.sin(elapsed * 11.7) * 0.08;
-      this.heroGlow.intensity = (isLight ? 2.4 : 3.2) + flicker;
-      this.galleryGlow.intensity = (isLight ? 3.2 : 4.5) + flicker * 1.1;
-      this.deskGlow.intensity = (isLight ? 2.5 : 3.5) + flicker * 0.9;
+      this.heroGlow.intensity = ((isLight ? 2.4 : 3.2) + flicker) * this.candleWarmth;
+      this.galleryGlow.intensity =
+        ((isLight ? 3.2 : 4.5) + flicker * 1.1) * (0.45 + this.candleWarmth * 0.55);
+      this.deskGlow.intensity = ((isLight ? 2.5 : 3.5) + flicker * 0.9) * this.candleWarmth;
+
+      // Update spatial audio panning gently based on camera X offset
+      const nextPan = THREE.MathUtils.clamp(-this.camera.position.x * 0.08, -0.65, 0.65);
+      if (Math.abs(nextPan - this.lastSpatialPan) > 0.04) {
+        this.lastSpatialPan = nextPan;
+        this.callbacks.onSpatialPanChange?.(nextPan);
+      }
 
       if (this.reducedMotion) {
         this.smoothProgress = this.targetProgress;
@@ -658,7 +732,7 @@ export class UnspokenSceneManager {
       );
 
       if (!this.reducedMotion) {
-        this.sanctuary.update(elapsed, this.moodEffect);
+        this.sanctuary.update(elapsed, this.moodEffect, this.candleWarmth);
       }
 
       for (const f of this.folios) {

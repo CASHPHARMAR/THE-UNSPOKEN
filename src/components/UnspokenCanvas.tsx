@@ -8,6 +8,8 @@ import {
 interface UnspokenCanvasProps {
   sceneRef: React.MutableRefObject<UnspokenSceneManager | null>;
   poems: PoemItem[];
+  whisperCounts: Record<string, number>;
+  candleWarmth: number;
   theme: "dark" | "light";
   moodEffect: MoodEffect;
   qualityTier: QualityTier;
@@ -20,10 +22,13 @@ interface UnspokenCanvasProps {
     screenPos?: { x: number; y: number }
   ) => void;
   onStudyArtifactHover: (
-    artifactId: StudyArtifact["id"] | null,
+    artifactId: StudyArtifact["id"] | "candle" | null,
     screenPos?: { x: number; y: number }
   ) => void;
   onStudyArtifactSelect: (artifactId: StudyArtifact["id"]) => void;
+  onCandleCycle: (warmth: number) => void;
+  onHeroBookFlip: () => void;
+  onSpatialPanChange: (pan: number) => void;
   onContextLostChange: (lost: boolean) => void;
   onReady: () => void;
 }
@@ -31,6 +36,8 @@ interface UnspokenCanvasProps {
 export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   sceneRef,
   poems,
+  whisperCounts,
+  candleWarmth,
   theme,
   moodEffect,
   qualityTier,
@@ -41,6 +48,9 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   onPoemHover,
   onStudyArtifactHover,
   onStudyArtifactSelect,
+  onCandleCycle,
+  onHeroBookFlip,
+  onSpatialPanChange,
   onContextLostChange,
   onReady,
 }) => {
@@ -51,6 +61,9 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
     onPoemHover,
     onStudyArtifactHover,
     onStudyArtifactSelect,
+    onCandleCycle,
+    onHeroBookFlip,
+    onSpatialPanChange,
     onContextLostChange,
     onReady,
   });
@@ -61,6 +74,9 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
     onPoemHover,
     onStudyArtifactHover,
     onStudyArtifactSelect,
+    onCandleCycle,
+    onHeroBookFlip,
+    onSpatialPanChange,
     onContextLostChange,
     onReady,
   };
@@ -79,6 +95,10 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
           callbacksRef.current.onStudyArtifactHover(id, pos),
         onStudyArtifactSelect: (id) =>
           callbacksRef.current.onStudyArtifactSelect(id),
+        onCandleCycle: (w) => callbacksRef.current.onCandleCycle(w),
+        onHeroBookFlip: () => callbacksRef.current.onHeroBookFlip(),
+        onSpatialPanChange: (pan) =>
+          callbacksRef.current.onSpatialPanChange(pan),
         onContextLostChange: (lost) =>
           callbacksRef.current.onContextLostChange(lost),
         onReady: () => callbacksRef.current.onReady(),
@@ -115,6 +135,14 @@ export const UnspokenCanvas: React.FC<UnspokenCanvasProps> = ({
   useEffect(() => {
     sceneRef.current?.setPoems(poems);
   }, [poems, sceneRef]);
+
+  useEffect(() => {
+    sceneRef.current?.setWhisperCounts(whisperCounts);
+  }, [whisperCounts, sceneRef]);
+
+  useEffect(() => {
+    sceneRef.current?.setCandleWarmth(candleWarmth);
+  }, [candleWarmth, sceneRef]);
 
   return (
     <div

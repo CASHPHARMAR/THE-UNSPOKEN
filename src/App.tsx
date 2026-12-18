@@ -1,22 +1,31 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ThemeProvider, useTheme } from "./context/ThemeContext";
 import { Nav } from "./components/Nav";
 import { UnspokenCanvas } from "./components/UnspokenCanvas";
 import { HeroOverlay } from "./components/HeroOverlay";
 import { ControlDock } from "./components/ControlDock";
-import { PoemReaderDrawer } from "./components/PoemReaderDrawer";
+import {
+  PoemReaderDrawer,
+  type LineHighlight,
+} from "./components/PoemReaderDrawer";
 import { InfoModal, type ModalContentKind } from "./components/InfoModal";
 import { AnthologyDrawer } from "./components/AnthologyDrawer";
 import { QuoteCardModal } from "./components/QuoteCardModal";
 import { FrameArchiveModal } from "./components/FrameArchiveModal";
+import {
+  GiftComposeModal,
+  GiftEnvelopeReveal,
+} from "./components/GiftPoemModal";
+import { PrintChapbookOverlay } from "./components/PrintChapbookOverlay";
 import { OfflineIndicator } from "./components/PWAInstallButton";
-import { GrafanaAdminLogin } from "./components/admin/GrafanaAdminLogin";
 import { AdminDashboard } from "./components/admin/AdminDashboard";
 import {
   POEMS,
   type MoodEffect,
+  type MoodJourney,
   type PoemItem,
   type PoemResonanceCounts,
+  type PromptItem,
   type StudyArtifact,
   type WhisperItem,
 } from "./data/poems";
@@ -27,17 +36,18 @@ import type {
 } from "./three/UnspokenSceneManager";
 import { soundscape, type SoundscapeLevels } from "./audio/SoundscapeEngine";
 import {
+  addPrompt,
   addWhisper,
   deletePoem,
+  deletePrompt,
   deleteWhisper,
   fetchPoems,
+  fetchPrompts,
   fetchResonanceMap,
   fetchWhispers,
-  getAdminSession,
+  incrementPoemView,
   incrementResonance,
-  signOutAdmin,
   upsertPoem,
-  type AdminSession,
 } from "./services/poetryBackend";
 
 function getActiveSection(
@@ -71,6 +81,7 @@ const AppContent: React.FC = () => {
 
   const [poems, setPoems] = useState<PoemItem[]>(POEMS);
   const [whispers, setWhispers] = useState<WhisperItem[]>([]);
+  const [prompts, setPrompts] = useState<PromptItem[]>([]);
   const [resonances, setResonances] = useState<
     Record<string, PoemResonanceCounts>
   >({});
@@ -87,7 +98,7 @@ const AppContent: React.FC = () => {
     y: number;
   } | null>(null);
   const [hoveredArtifact, setHoveredArtifact] = useState<{
-    id: StudyArtifact["id"];
+    id: StudyArtifact["id"] | "candle";
     x: number;
     y: number;
   } | null>(null);
@@ -96,6 +107,11 @@ const AppContent: React.FC = () => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [qualityTier, setQualityTier] = useState<QualityTier>("cinematic");
   const [moodOverride, setMoodOverride] = useState<MoodEffect | null>(null);
+  const [candleWarmth, setCandleWarmth] = useState(1.0);
+  const [activeJourney, setActiveJourney] = useState<{
+    journey: MoodJourney;
+    stepIndex: number;
+  } | null>(null);
 
   const [infoModal, setInfoModal] = useState<ModalContentKind>(null);
   const [anthologyOpen, setAnthologyOpen] = useState(false);
@@ -104,6 +120,13 @@ const AppContent: React.FC = () => {
     poem: PoemItem;
     stanzaIdx: number;
   } | null>(null);
+  const [giftModalPoem, setGiftModalPoem] = useState<PoemItem | null>(null);
+  const [incomingGift, setIncomingGift] = useState<{
+    poem: PoemItem;
+    recipient?: string;
+    message?: string;
+  } | null>(null);
+  const [chapbookPrintPoems, setChapbookPrintPoems] = useState<PoemItem[]>([]);
 
   // Audio state
   const [soundMuted, setSoundMuted] = useState(() => soundscape.isMuted());
@@ -115,55 +138,77 @@ const AppContent: React.FC = () => {
   const [readIds, setReadIds] = useState<string[]>(() =>
     loadJsonStorage("unspoken-read-v1", [])
   );
+  const [midnightReadIds, setMidnightReadIds] = useState<string[]>(() =>
+    loadJsonStorage("unspoken-midnight-reads-v1", [])
+  );
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(() =>
     loadJsonStorage("unspoken-bookmarks-v1", [])
   );
   const [savedStanzas, setSavedStanzas] = useState<
     { poemId: string; poemTitle: string; lines: string[] }[]
   >(() => loadJsonStorage("unspoken-saved-stanzas-v1", []));
+  const [highlights, setHighlights] = useState<LineHighlight[]>(() =>
+    loadJsonStorage("unspoken-highlights-v1", [])
+  );
 
-  // Admin Studio state
-  const [adminOpen, setAdminOpen] = useState(() => {
-    if (typeof window === "undefined") return false;
-    return (
-      window.location.hash === "#admin" ||
-      new URLSearchParams(window.location.search).get("admin") === "1"
-    );
-  });
-  const [adminSession, setAdminSession] = useState<AdminSession | null>(null);
+  // Direct-Link Admin Console state (/zxc) — anyone with /zxc has instant access
+  const isZxcPath = () =>
+    typeof window !== "undefined" &&
+    (/^\/zxc\/?$/i.test(window.location.pathname) ||
+      window.location.hash.toLowerCase() === "#zxc");
+
+  const [adminOpen, setAdminOpen] = useState(() => isZxcPath());
 
   const activeSection = getActiveSection(progress);
   const activeMood: MoodEffect =
-    moodOverride ?? selectedPoem?.moodEffect ?? "motes";
+    moodOverride ??
+    activeJourney?.journey.mood ??
+    selectedPoem?.moodEffect ??
+    "motes";
+
+  const whisperCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const w of whispers) {
+      map[w.poemId] = (map[w.poemId] ?? 0) + 1;
+    }
+    return map;
+  }, [whispers]);
 
   const refreshBackendData = useCallback(async () => {
-    const [loadedPoems, loadedWhispers, loadedResonances, session] =
+    const [loadedPoems, loadedWhispers, loadedPrompts, loadedResonances] =
       await Promise.all([
         fetchPoems(false),
         fetchWhispers(),
+        fetchPrompts(),
         fetchResonanceMap(),
-        getAdminSession(),
       ]);
     setPoems(loadedPoems);
     setWhispers(loadedWhispers);
+    setPrompts(loadedPrompts);
     setResonances(loadedResonances);
-    setAdminSession(session);
   }, []);
 
   useEffect(() => {
     void refreshBackendData();
   }, [refreshBackendData]);
 
-  // Deep-link parsing once poems & scene are ready
+  // Deep-link & Sealed Gift parsing once poems & scene are ready
   useEffect(() => {
     if (!isReady || poems.length === 0) return;
     const params = new URLSearchParams(window.location.search);
     const poemParam = params.get("poem");
+    const giftTo = params.get("giftTo") ?? undefined;
+    const giftMsg = params.get("giftMsg") ?? undefined;
+
     if (poemParam) {
       const match = poems.find((p) => p.id === poemParam);
       if (match) {
-        setSelectedPoem(match);
-        sceneRef.current?.focusPoem(match.id);
+        if (giftTo || giftMsg) {
+          setIncomingGift({ poem: match, recipient: giftTo, message: giftMsg });
+        } else {
+          setSelectedPoem(match);
+          sceneRef.current?.focusPoem(match.id);
+        }
         return;
       }
     }
@@ -173,20 +218,51 @@ const AppContent: React.FC = () => {
     else if (hash === "#study") sceneRef.current?.setProgress(0.94);
   }, [isReady, poems]);
 
-  // Sync URL hash/query cleanly
+  // Keep /zxc path synced with browser navigation
   useEffect(() => {
+    const syncRoute = () => {
+      setAdminOpen(isZxcPath());
+    };
+    window.addEventListener("popstate", syncRoute);
+    window.addEventListener("hashchange", syncRoute);
+    return () => {
+      window.removeEventListener("popstate", syncRoute);
+      window.removeEventListener("hashchange", syncRoute);
+    };
+  }, []);
+
+  // Dynamic Document Title & Social Meta + URL Sync
+  useEffect(() => {
+    const ogTitle = document.querySelector('meta[property="og:title"]');
+    const ogDesc = document.querySelector('meta[property="og:description"]');
+
     if (adminOpen) {
-      window.history.replaceState(null, "", "#admin");
+      if (window.location.pathname.replace(/\/+$/, "") !== "/zxc") {
+        window.history.replaceState(null, "", "/zxc");
+      }
+      document.title = "Console · The Unspoken";
       return;
     }
+
     if (selectedPoem) {
+      const fullTitle = `${selectedPoem.title} — The Unspoken`;
+      document.title = fullTitle;
+      ogTitle?.setAttribute("content", fullTitle);
+      ogDesc?.setAttribute(
+        "content",
+        `${selectedPoem.number} · ${selectedPoem.theme} · Open inside the 3D Poetry Sanctuary.`
+      );
       window.history.replaceState(
         null,
         "",
-        `?poem=${encodeURIComponent(selectedPoem.id)}#sanctuary`
+        `/?poem=${encodeURIComponent(selectedPoem.id)}#sanctuary`
       );
       return;
     }
+
+    const baseTitle = "The Unspoken — A 3D Interactive Poetry Sanctuary";
+    document.title = baseTitle;
+    ogTitle?.setAttribute("content", baseTitle);
     const hash =
       activeSection === "prologue"
         ? ""
@@ -195,7 +271,7 @@ const AppContent: React.FC = () => {
           : activeSection === "poems"
             ? "#sanctuary"
             : "#study";
-    window.history.replaceState(null, "", window.location.pathname + hash);
+    window.history.replaceState(null, "", `/${hash}`);
   }, [adminOpen, selectedPoem, activeSection]);
 
   // Wheel & touch scrubbing across the 3D journey
@@ -280,12 +356,32 @@ const AppContent: React.FC = () => {
     sceneRef.current?.focusPoem(poem ? poem.id : null);
     if (poem) {
       soundscape.playFolioChime();
+      void incrementPoemView(poem.id);
+      setPoems((prev) =>
+        prev.map((p) =>
+          p.id === poem.id ? { ...p, viewCount: (p.viewCount ?? 0) + 1 } : p
+        )
+      );
+
       setReadIds((prev) => {
         if (prev.includes(poem.id)) return prev;
         const next = [...prev, poem.id];
         window.localStorage.setItem("unspoken-read-v1", JSON.stringify(next));
         return next;
       });
+
+      const hour = new Date().getHours();
+      if (hour >= 0 && hour < 5) {
+        setMidnightReadIds((prev) => {
+          if (prev.includes(poem.id)) return prev;
+          const next = [...prev, poem.id];
+          window.localStorage.setItem(
+            "unspoken-midnight-reads-v1",
+            JSON.stringify(next)
+          );
+          return next;
+        });
+      }
     }
   }, []);
 
@@ -302,7 +398,7 @@ const AppContent: React.FC = () => {
 
   const handleStudyHover = useCallback(
     (
-      artifactId: StudyArtifact["id"] | null,
+      artifactId: StudyArtifact["id"] | "candle" | null,
       screenPos?: { x: number; y: number }
     ) => {
       if (artifactId && screenPos) {
@@ -351,6 +447,27 @@ const AppContent: React.FC = () => {
     });
   };
 
+  const handleToggleLineHighlight = (
+    poemId: string,
+    key: string,
+    line: string,
+    note?: string
+  ) => {
+    setHighlights((prev) => {
+      const idx = prev.findIndex((h) => h.poemId === poemId && h.key === key);
+      let next: LineHighlight[];
+      if (idx >= 0 && note === undefined) {
+        next = prev.filter((_, i) => i !== idx);
+      } else if (idx >= 0) {
+        next = prev.map((h, i) => (i === idx ? { ...h, note } : h));
+      } else {
+        next = [{ poemId, key, line, note }, ...prev];
+      }
+      window.localStorage.setItem("unspoken-highlights-v1", JSON.stringify(next));
+      return next;
+    });
+  };
+
   const handleSaveStanza = (poem: PoemItem, lines: string[]) => {
     setSavedStanzas((prev) => {
       const next = [
@@ -376,6 +493,28 @@ const AppContent: React.FC = () => {
     });
   };
 
+  const handleStartJourney = (journey: MoodJourney) => {
+    setMoodOverride(journey.mood);
+    setActiveJourney({ journey, stepIndex: 0 });
+    const firstPoem =
+      poems.find((p) => p.id === journey.poemIds[0]) ?? poems[0] ?? null;
+    if (firstPoem) {
+      handleSelectPoem(firstPoem);
+    }
+  };
+
+  const handleNextJourneyStop = () => {
+    if (!activeJourney) return;
+    const nextStep =
+      (activeJourney.stepIndex + 1) % activeJourney.journey.poemIds.length;
+    setActiveJourney({ journey: activeJourney.journey, stepIndex: nextStep });
+    const targetId = activeJourney.journey.poemIds[nextStep];
+    const match = poems.find((p) => p.id === targetId);
+    if (match) {
+      handleSelectPoem(match);
+    }
+  };
+
   const handleLeaveWhisper = async (
     poemId: string,
     authorName: string,
@@ -391,6 +530,11 @@ const AppContent: React.FC = () => {
     setWhispers((prev) => [created, ...prev]);
   };
 
+  const handleSubmitPrompt = async (text: string, alias: string) => {
+    const created = await addPrompt(text, alias);
+    setPrompts((prev) => [created, ...prev]);
+  };
+
   const handleReact = async (
     poemId: string,
     kind: keyof PoemResonanceCounts
@@ -400,21 +544,30 @@ const AppContent: React.FC = () => {
   };
 
   const handleSavePoemAdmin = async (poem: PoemItem) => {
-    const updated = await upsertPoem(poem);
-    setPoems(updated.filter((p) => p.published !== false));
+    const res = await upsertPoem(poem);
+    setPoems(res.items.filter((p) => p.published !== false));
+    return { cloudSynced: res.cloudSynced, error: res.error };
   };
 
   const handleDeletePoemAdmin = async (poemId: string) => {
-    const updated = await deletePoem(poemId);
-    setPoems(updated.filter((p) => p.published !== false));
+    const res = await deletePoem(poemId);
+    setPoems(res.items.filter((p) => p.published !== false));
     if (selectedPoem?.id === poemId) {
       setSelectedPoem(null);
     }
+    return { cloudSynced: res.cloudSynced, error: res.error };
   };
 
   const handleDeleteWhisperAdmin = async (whisperId: string) => {
-    const updated = await deleteWhisper(whisperId);
-    setWhispers(updated);
+    const res = await deleteWhisper(whisperId);
+    setWhispers(res.items);
+    return { cloudSynced: res.cloudSynced, error: res.error };
+  };
+
+  const handleDeletePromptAdmin = async (promptId: string) => {
+    const res = await deletePrompt(promptId);
+    setPrompts(res.items);
+    return { cloudSynced: res.cloudSynced, error: res.error };
   };
 
   return (
@@ -423,6 +576,8 @@ const AppContent: React.FC = () => {
       <UnspokenCanvas
         sceneRef={sceneRef}
         poems={poems}
+        whisperCounts={whisperCounts}
+        candleWarmth={candleWarmth}
         theme={theme}
         moodEffect={activeMood}
         qualityTier={qualityTier}
@@ -433,12 +588,15 @@ const AppContent: React.FC = () => {
         onPoemHover={handlePoemHover}
         onStudyArtifactHover={handleStudyHover}
         onStudyArtifactSelect={handleStudySelect}
+        onCandleCycle={(w) => setCandleWarmth(w)}
+        onHeroBookFlip={handleTurnHeroPage}
+        onSpatialPanChange={(pan) => soundscape.setSpatialPan(pan)}
         onContextLostChange={setContextLost}
         onReady={() => setIsReady(true)}
       />
 
-      {/* Graceful WebGL Loading / Context-Lost Fallback */}
-      {(!isReady || contextLost) && (
+      {/* Graceful WebGL Loading / Context-Lost Fallback (skipped on /zxc so console loads immediately) */}
+      {!adminOpen && (!isReady || contextLost) && (
         <div
           className="fixed inset-0 z-50 flex flex-col items-center justify-center px-6 bg-[#0B080A] text-[#F3E1D3] light:bg-[#F4EDE4] light:text-[#1C1618]"
           role="status"
@@ -477,14 +635,14 @@ const AppContent: React.FC = () => {
         onOpenAnthology={() => setAnthologyOpen(true)}
         onGoToAbout={() => handleNavigate(0.94)}
         onOpenLegal={(kind) => setInfoModal(kind)}
-        onOpenAdmin={() => setAdminOpen(true)}
       />
 
-      {/* 3D Poem Reader Drawer */}
+      {/* 3D Poem & PDF Reader Drawer */}
       <PoemReaderDrawer
         poem={selectedPoem}
         poems={poems}
         isBookmarked={selectedPoem ? bookmarkedIds.includes(selectedPoem.id) : false}
+        highlights={highlights}
         whispers={
           selectedPoem
             ? whispers.filter((w) => w.poemId === selectedPoem.id)
@@ -502,10 +660,13 @@ const AppContent: React.FC = () => {
         onClose={handleCloseReader}
         onSelectPoem={handleSelectPoem}
         onToggleBookmark={handleToggleBookmark}
+        onToggleLineHighlight={handleToggleLineHighlight}
         onSaveStanza={handleSaveStanza}
         onOpenQuoteCard={(poem, stanzaIdx) =>
           setQuoteModal({ poem, stanzaIdx })
         }
+        onOpenGiftModal={(poem) => setGiftModalPoem(poem)}
+        onPrintChapbook={(list) => setChapbookPrintPoems(list)}
         onLeaveWhisper={handleLeaveWhisper}
         onReact={(id, kind) => void handleReact(id, kind)}
       />
@@ -521,6 +682,8 @@ const AppContent: React.FC = () => {
         theme={theme}
         qualityTier={qualityTier}
         moodEffect={activeMood}
+        candleWarmth={candleWarmth}
+        activeJourney={activeJourney}
         soundMuted={soundMuted}
         soundLevels={soundLevels}
         onToggleCollapse={() => setDockCollapsed((prev) => !prev)}
@@ -532,9 +695,15 @@ const AppContent: React.FC = () => {
         onToggleTheme={toggleTheme}
         onChangeQuality={setQualityTier}
         onChangeMood={setMoodOverride}
+        onChangeCandleWarmth={setCandleWarmth}
         onTurnHeroPage={handleTurnHeroPage}
         onOpenAnthology={() => setAnthologyOpen(true)}
         onOpenArchive={() => setArchiveOpen(true)}
+        onNextJourneyStop={handleNextJourneyStop}
+        onExitJourney={() => {
+          setActiveJourney(null);
+          setMoodOverride(null);
+        }}
         onToggleMute={() => {
           const next = !soundMuted;
           setSoundMuted(next);
@@ -546,16 +715,40 @@ const AppContent: React.FC = () => {
         }}
       />
 
-      {/* Anthology Search, Volumes & Saved Verses Drawer */}
+      {/* Anthology Search, Journeys, Unspoken Wall & Milestones Drawer */}
       <AnthologyDrawer
         open={anthologyOpen}
         poems={poems}
         readIds={readIds}
+        midnightReadIds={midnightReadIds}
         bookmarkedIds={bookmarkedIds}
+        highlightsCount={highlights.length}
         savedStanzas={savedStanzas}
+        prompts={prompts}
         onClose={() => setAnthologyOpen(false)}
         onSelectPoem={handleSelectPoem}
         onRemoveSavedStanza={handleRemoveSavedStanza}
+        onStartJourney={handleStartJourney}
+        onSubmitPrompt={handleSubmitPrompt}
+        onPrintChapbook={(list) => setChapbookPrintPoems(list)}
+      />
+
+      {/* Gift Sealed Poem Composer & Envelope Reveal */}
+      <GiftComposeModal
+        poem={giftModalPoem}
+        onClose={() => setGiftModalPoem(null)}
+      />
+      <GiftEnvelopeReveal
+        poem={incomingGift?.poem ?? null}
+        recipient={incomingGift?.recipient}
+        message={incomingGift?.message}
+        onBreakSeal={() => {
+          if (incomingGift) {
+            handleSelectPoem(incomingGift.poem);
+            setIncomingGift(null);
+          }
+        }}
+        onDismiss={() => setIncomingGift(null)}
       />
 
       {/* Shareable Quote Card Studio */}
@@ -563,6 +756,12 @@ const AppContent: React.FC = () => {
         poem={quoteModal?.poem ?? null}
         initialStanzaIndex={quoteModal?.stanzaIdx ?? 0}
         onClose={() => setQuoteModal(null)}
+      />
+
+      {/* Printable A5 Chapbook PDF Overlay */}
+      <PrintChapbookOverlay
+        poems={chapbookPrintPoems}
+        onDone={() => setChapbookPrintPoems([])}
       />
 
       {/* Low-Power 2D Filmstrip Archive */}
@@ -574,28 +773,18 @@ const AppContent: React.FC = () => {
       {/* Legal & Study Artifact Modal */}
       <InfoModal kind={infoModal} onClose={() => setInfoModal(null)} />
 
-      {/* Grafana-Inspired Admin Login & Studio */}
-      {adminOpen && !adminSession && (
-        <GrafanaAdminLogin
-          onSuccess={(session) => setAdminSession(session)}
-          onBack={() => setAdminOpen(false)}
-        />
-      )}
-
-      {adminOpen && adminSession && (
+      {/* Direct-Link Admin Console (/zxc — instant access for anyone with the link) */}
+      {adminOpen && (
         <AdminDashboard
-          session={adminSession}
           poems={poems}
           whispers={whispers}
+          prompts={prompts}
           resonances={resonances}
           onSavePoem={handleSavePoemAdmin}
           onDeletePoem={handleDeletePoemAdmin}
           onDeleteWhisper={handleDeleteWhisperAdmin}
+          onDeletePrompt={handleDeletePromptAdmin}
           onRefreshData={refreshBackendData}
-          onSignOut={async () => {
-            await signOutAdmin();
-            setAdminSession(null);
-          }}
           onBackToSanctuary={() => setAdminOpen(false)}
         />
       )}

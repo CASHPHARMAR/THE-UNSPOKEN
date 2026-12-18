@@ -10,8 +10,10 @@ import type { UnspokenMaterials } from "../materials";
 
 export interface HeroBookController {
   group: THREE.Group;
+  hitProxy: THREE.Mesh;
   setOpenProgress: (progress: number, elapsed: number, delta?: number) => void;
   setFeaturedPoem: (poem: PoemItem, animateFlip?: boolean) => void;
+  setManualFlipProgress: (t: number | null, completeFlip?: boolean) => void;
   dispose: () => void;
 }
 
@@ -315,6 +317,17 @@ export function createHeroBook(
   interactivePivot.add(interactiveMesh);
 
   let interactiveFlipT = -1; // -1 inactive, 0..1 active
+  let manualDragFlipT: number | null = null;
+
+  // Interactive Layer 1 proxy covering the Hero Book spreads for drag-to-flip
+  const heroProxyGeo = new THREE.BoxGeometry(3.1, 2.25, 0.7);
+  geometries.push(heroProxyGeo);
+  const heroProxyMat = new THREE.MeshBasicMaterial({ visible: false });
+  const hitProxy = new THREE.Mesh(heroProxyGeo, heroProxyMat);
+  hitProxy.position.set(0, 1.32, 0.08);
+  hitProxy.layers.set(1);
+  hitProxy.userData.isHeroBook = true;
+  group.add(hitProxy);
 
   // 7. Satin ribbon bookmark
   const ribbonCurve = new THREE.CatmullRomCurve3([
@@ -346,8 +359,21 @@ export function createHeroBook(
     rightSpreadTex.needsUpdate = true;
 
     if (animateFlip) {
+      manualDragFlipT = null;
       interactiveFlipT = 0;
     }
+  };
+
+  const setManualFlipProgress = (t: number | null, completeFlip = false) => {
+    if (t === null) {
+      if (completeFlip && manualDragFlipT !== null && manualDragFlipT > 0.25) {
+        interactiveFlipT = manualDragFlipT;
+      }
+      manualDragFlipT = null;
+      return;
+    }
+    manualDragFlipT = THREE.MathUtils.clamp(t, 0.01, 0.99);
+    interactiveFlipT = -1;
   };
 
   const setOpenProgress = (progress: number, elapsed: number, delta = 0.016) => {
@@ -387,8 +413,21 @@ export function createHeroBook(
       sheet.geo.computeVertexNormals();
     });
 
-    // Interactive page-turn animation
-    if (interactiveFlipT >= 0) {
+    // Interactive page-turn animation (manual drag or triggered flip)
+    if (manualDragFlipT !== null) {
+      const smoothT = THREE.MathUtils.smoothstep(manualDragFlipT, 0, 1);
+      interactivePivot.visible = true;
+      interactivePivot.rotation.y = -smoothT * Math.PI * 0.9;
+      const curlAmp = Math.sin(smoothT * Math.PI) * 0.28;
+      const pos = interactiveGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const bx = interactiveBase[i * 3];
+        const bz = interactiveBase[i * 3 + 2];
+        pos.setZ(i, bz + Math.sin((bx / pageW) * Math.PI * 1.1) * curlAmp);
+      }
+      pos.needsUpdate = true;
+      interactiveGeo.computeVertexNormals();
+    } else if (interactiveFlipT >= 0) {
       interactiveFlipT += delta * 1.45;
       if (interactiveFlipT >= 1) {
         interactiveFlipT = -1;
@@ -407,6 +446,8 @@ export function createHeroBook(
         pos.needsUpdate = true;
         interactiveGeo.computeVertexNormals();
       }
+    } else {
+      interactivePivot.visible = false;
     }
   };
 
@@ -421,11 +462,19 @@ export function createHeroBook(
     leftPageMat.dispose();
     rightPageMat.dispose();
     turningPageMat.dispose();
+    heroProxyMat.dispose();
     leather.dispose();
     gildedTex.dispose();
     leftSpreadTex.dispose();
     rightSpreadTex.dispose();
   };
 
-  return { group, setOpenProgress, setFeaturedPoem, dispose };
+  return {
+    group,
+    hitProxy,
+    setOpenProgress,
+    setFeaturedPoem,
+    setManualFlipProgress,
+    dispose,
+  };
 }

@@ -9,6 +9,7 @@ export interface SoundscapeLevels {
 class SoundscapeEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private pannerNode: StereoPannerNode | null = null;
   private rainGain: GainNode | null = null;
   private hearthGain: GainNode | null = null;
   private pianoGain: GainNode | null = null;
@@ -47,7 +48,14 @@ class SoundscapeEngine {
   private setupGraph(ctx: AudioContext) {
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = this.muted ? 0 : 0.7;
-    this.masterGain.connect(ctx.destination);
+    if (typeof ctx.createStereoPanner === "function") {
+      this.pannerNode = ctx.createStereoPanner();
+      this.pannerNode.pan.value = 0;
+      this.masterGain.connect(this.pannerNode);
+      this.pannerNode.connect(ctx.destination);
+    } else {
+      this.masterGain.connect(ctx.destination);
+    }
 
     // 1. Procedural Pink/Brown Noise Buffer for Rain & Hearth
     const bufferSize = ctx.sampleRate * 3;
@@ -145,6 +153,12 @@ class SoundscapeEngine {
         0.1
       );
     }
+  }
+
+  public setSpatialPan(pan: number) {
+    if (!this.ctx || !this.pannerNode) return;
+    const clamped = Math.max(-0.75, Math.min(0.75, pan));
+    this.pannerNode.pan.setTargetAtTime(clamped, this.ctx.currentTime, 0.08);
   }
 
   public isMuted(): boolean {

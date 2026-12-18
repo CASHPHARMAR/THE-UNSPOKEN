@@ -1,11 +1,16 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  BookOpen,
   Bookmark,
   Eye,
   Heart,
+  Highlighter,
+  Languages,
+  Mail,
   MessageSquare,
   Pause,
   Play,
+  Printer,
   Share2,
   Sparkles,
   Volume2,
@@ -15,18 +20,30 @@ import type {
   PoemResonanceCounts,
   WhisperItem,
 } from "../data/poems";
+import { PdfPoemViewer } from "./PdfPoemViewer";
+
+export interface LineHighlight {
+  poemId: string;
+  key: string; // `${stanzaIdx}:${lineIdx}`
+  line: string;
+  note?: string;
+}
 
 interface PoemReaderDrawerProps {
   poem: PoemItem | null;
   poems: PoemItem[];
   isBookmarked: boolean;
+  highlights: LineHighlight[];
   whispers: WhisperItem[];
   resonances: PoemResonanceCounts;
   onClose: () => void;
   onSelectPoem: (poem: PoemItem) => void;
   onToggleBookmark: (poemId: string) => void;
+  onToggleLineHighlight: (poemId: string, key: string, line: string, note?: string) => void;
   onSaveStanza: (poem: PoemItem, lines: string[]) => void;
   onOpenQuoteCard: (poem: PoemItem, stanzaIdx: number) => void;
+  onOpenGiftModal: (poem: PoemItem) => void;
+  onPrintChapbook: (poemsToPrint: PoemItem[]) => void;
   onLeaveWhisper: (
     poemId: string,
     authorName: string,
@@ -40,21 +57,33 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   poem,
   poems,
   isBookmarked,
+  highlights,
   whispers,
   resonances,
   onClose,
   onSelectPoem,
   onToggleBookmark,
+  onToggleLineHighlight,
   onSaveStanza,
   onOpenQuoteCard,
+  onOpenGiftModal,
+  onPrintChapbook,
   onLeaveWhisper,
   onReact,
 }) => {
   const [tab, setTab] = useState<"poem" | "notes" | "whispers">("poem");
+  const [readMode, setReadMode] = useState<"self" | "aloud">("self");
+  const [selfFormat, setSelfFormat] = useState<"pdf" | "verse">("pdf");
   const [fontSize, setFontSize] = useState<"sm" | "md" | "lg">("md");
   const [lineSpacing, setLineSpacing] = useState<"snug" | "airy">("airy");
   const [focusMode, setFocusMode] = useState(false);
   const [focusedStanza, setFocusedStanza] = useState(0);
+  const [inkReveal, setInkReveal] = useState(false);
+  const [revealedCount, setRevealedCount] = useState(999);
+  const [showTranslation, setShowTranslation] = useState(false);
+  const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
 
   // Recitation state (Audio URL or synchronized Web Speech API)
   const [isReciting, setIsReciting] = useState(false);
@@ -86,11 +115,44 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
 
   useEffect(() => {
     setFocusedStanza(0);
+    setReadMode("self");
+    setSelfFormat(poem?.pdfUrl ? "pdf" : "verse");
+    setShowTranslation(false);
+    setEditingNoteKey(null);
     stopRecitation();
     return () => {
       stopRecitation();
     };
-  }, [poem?.id]);
+  }, [poem?.id, poem?.pdfUrl]);
+
+  useEffect(() => {
+    if (!inkReveal || !poem) {
+      setRevealedCount(999);
+      return;
+    }
+    const totalLines = poem.stanzas.flat().length;
+    setRevealedCount(1);
+    const id = window.setInterval(() => {
+      setRevealedCount((c) => {
+        if (c >= totalLines) {
+          window.clearInterval(id);
+          return totalLines;
+        }
+        return c + 1;
+      });
+    }, 680);
+    return () => window.clearInterval(id);
+  }, [inkReveal, poem]);
+
+  // Scheduled release ticker when applicable
+  const publishAtMs = poem?.publishAt ? Date.parse(poem.publishAt) : NaN;
+  const isScheduledLocked = !Number.isNaN(publishAtMs) && publishAtMs > countdownNow;
+
+  useEffect(() => {
+    if (!isScheduledLocked) return;
+    const t = window.setInterval(() => setCountdownNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [isScheduledLocked]);
 
   useEffect(() => {
     if (!poem) return;
@@ -101,6 +163,14 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [poem, onClose]);
 
+  const activeStanzas = useMemo(() => {
+    if (!poem) return [];
+    if (showTranslation && poem.translationStanzas?.length) {
+      return poem.translationStanzas;
+    }
+    return poem.stanzas;
+  }, [poem, showTranslation]);
+
   if (!poem) return null;
 
   const currentIdx = Math.max(
@@ -110,11 +180,9 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   const prevPoem = poems[(currentIdx - 1 + poems.length) % poems.length] ?? poem;
   const nextPoem = poems[(currentIdx + 1) % poems.length] ?? poem;
 
-  const toggleRecitation = () => {
-    if (isReciting) {
-      stopRecitation();
-      return;
-    }
+  const startRecitation = () => {
+    setReadMode("aloud");
+    if (isReciting) return;
 
     if (poem.audioUrl) {
       if (!audioRef.current) {
@@ -135,7 +203,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     window.speechSynthesis.cancel();
 
     const speakStanza = (idx: number) => {
-      if (reciteStopRef.current || idx >= poem.stanzas.length) {
+      if (reciteStopRef.current || idx >= activeStanzas.length) {
         setIsReciting(false);
         setRecitingStanza(null);
         return;
@@ -143,7 +211,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
       setRecitingStanza(idx);
       setFocusedStanza(idx);
       const utterance = new SpeechSynthesisUtterance(
-        poem.stanzas[idx].join(". ")
+        activeStanzas[idx].join(". ")
       );
       utterance.rate = 0.86;
       utterance.pitch = 0.94;
@@ -160,6 +228,11 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
     };
 
     speakStanza(0);
+  };
+
+  const handleSelectSelfRead = () => {
+    setReadMode("self");
+    stopRecitation();
   };
 
   const handleWhisperSubmit = async (e: React.FormEvent) => {
@@ -189,9 +262,26 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
   const leadingClass =
     lineSpacing === "snug" ? "leading-snug" : "leading-relaxed";
 
+  const layoutClass =
+    poem.layoutStyle === "centered"
+      ? "text-center"
+      : poem.layoutStyle === "prose"
+      ? "text-left max-w-prose"
+      : "";
+
+  const formatCountdown = (ms: number) => {
+    const secs = Math.max(0, Math.floor(ms / 1000));
+    const hrs = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const rem = secs % 60;
+    return `${hrs}h ${String(mins).padStart(2, "0")}m ${String(rem).padStart(2, "0")}s`;
+  };
+
+  let runningLineIdx = 0;
+
   return (
     <aside
-      className="fixed top-20 right-4 sm:right-8 bottom-28 w-[min(450px,calc(100vw-2rem))] z-30 border flex flex-col justify-between overflow-hidden shadow-2xl bg-[#0F0A0C]/96 border-[#DFA69E]/26 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/26 light:text-[#1C1618]"
+      className="fixed top-20 right-4 sm:right-8 bottom-28 w-[min(490px,calc(100vw-2rem))] z-30 border flex flex-col justify-between overflow-hidden shadow-2xl bg-[#0F0A0C]/96 border-[#DFA69E]/26 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/26 light:text-[#1C1618]"
       aria-label={`Reading ${poem.title}`}
       onTouchStart={(e) => {
         if (e.touches.length === 1) {
@@ -221,10 +311,38 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
               <span>{poem.time}</span>
             </div>
             <h2 className="font-heading text-2xl sm:text-3xl font-normal mt-1 leading-snug">
-              {poem.title}
+              {showTranslation && poem.translationTitle
+                ? poem.translationTitle
+                : poem.title}
             </h2>
+
+            {/* Calligraphic Audio Waveform while Read Aloud is active */}
+            {isReciting && (
+              <div
+                className="mt-1.5 flex items-center gap-1 h-4"
+                aria-label="Spoken recitation waveform"
+              >
+                {[0.4, 0.85, 0.55, 1, 0.65, 0.9, 0.45, 0.75, 0.5].map(
+                  (h, i) => (
+                    <span
+                      key={i}
+                      className="w-0.5 bg-[#DFA69E] light:bg-[#9A5B58] transition-all duration-300"
+                      style={{
+                        height: `${Math.round(h * 14)}px`,
+                        animation: `waveformPulse ${0.8 + (i % 4) * 0.18}s ease-in-out infinite alternate`,
+                        animationDelay: `${i * 0.08}s`,
+                      }}
+                    />
+                  )
+                )}
+                <span className="ml-2 font-sans text-[11px] tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                  Reading Aloud
+                </span>
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => onToggleBookmark(poem.id)}
@@ -242,30 +360,84 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => onOpenGiftModal(poem)}
+              className="p-1.5 border border-[#DFA69E]/25 text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52] cursor-pointer"
+              title="Gift sealed poem link"
+              aria-label="Gift sealed poem link"
+            >
+              <Mail className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => onOpenQuoteCard(poem, focusedStanza)}
               className="p-1.5 border border-[#DFA69E]/25 text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52] cursor-pointer"
               title="Create quote card"
-              aria-label="Create shareable quote card"
+              aria-label="Create quote card"
             >
               <Share2 className="w-4 h-4" />
             </button>
             <button
               type="button"
+              onClick={() => onPrintChapbook([poem])}
+              className="p-1.5 border border-[#DFA69E]/25 text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52] cursor-pointer"
+              title="Print A5 Chapbook PDF"
+              aria-label="Print chapbook PDF"
+            >
+              <Printer className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={onClose}
               className="px-2.5 py-1 text-xs font-sans tracking-wider uppercase border border-[#DFA69E]/25 hover:border-[#DFA69E] hover:text-[#DFA69E] light:border-[#8A5C5A]/25 light:hover:border-[#9A5B58] light:hover:text-[#9A5B58] transition-colors cursor-pointer"
-              aria-label="Close poem reader"
             >
               Close
             </button>
           </div>
         </div>
 
-        {/* Sub-bar: Mode Tabs + Recite */}
-        <div className="mt-3 flex items-center justify-between gap-2">
+        {/* Reading Choice: Read Yourself vs Read Aloud */}
+        {!isScheduledLocked && (
+          <div className="mt-3 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={handleSelectSelfRead}
+              className={`py-1.5 px-3 text-xs font-sans tracking-wider uppercase border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                readMode === "self"
+                  ? "border-[#DFA69E] bg-[#DFA69E] text-[#0E090B] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                  : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Read Yourself {poem.pdfUrl ? "(PDF)" : ""}
+            </button>
+            <button
+              type="button"
+              onClick={() => (isReciting ? stopRecitation() : startRecitation())}
+              className={`py-1.5 px-3 text-xs font-sans tracking-wider uppercase border flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                isReciting || readMode === "aloud"
+                  ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] font-semibold light:border-[#9A5B58] light:bg-[#9A5B58]/15 light:text-[#9A5B58]"
+                  : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+              }`}
+            >
+              {isReciting ? (
+                <>
+                  <Pause className="w-3.5 h-3.5" /> Pause Reading
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5" /> Read Aloud
+                </>
+              )}
+            </button>
+          </div>
+        )}
+
+        {/* Sub-bar: Mode Tabs */}
+        <div className="mt-2.5 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1">
             {(
               [
-                ["poem", "Poem"],
+                ["poem", poem.pdfUrl ? "Manuscript" : "Poem"],
                 ["notes", "Margin Note"],
                 ["whispers", `Whispers (${whispers.length})`],
               ] as const
@@ -276,7 +448,7 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
                 onClick={() => setTab(id)}
                 className={`px-2.5 py-1 text-[11px] font-sans tracking-wider uppercase cursor-pointer transition-colors ${
                   tab === id
-                    ? "bg-[#DFA69E] text-[#0E090B] font-semibold light:bg-[#9A5B58] light:text-[#FBF7F2]"
+                    ? "bg-[#DFA69E]/20 text-[#DFA69E] border border-[#DFA69E]/40 font-semibold light:bg-[#9A5B58]/15 light:text-[#9A5B58] light:border-[#9A5B58]/40"
                     : "text-[#CBB3AC] hover:text-[#DFA69E] light:text-[#5D4F52]"
                 }`}
               >
@@ -285,264 +457,412 @@ export const PoemReaderDrawer: React.FC<PoemReaderDrawerProps> = ({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={toggleRecitation}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-sans tracking-wider uppercase border cursor-pointer transition-colors ${
-              isReciting
-                ? "border-[#DFA69E] bg-[#DFA69E]/20 text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
-                : "border-[#DFA69E]/25 text-[#CBB3AC] hover:border-[#DFA69E] light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
-            }`}
-            title="Listen to spoken recitation"
-          >
-            {isReciting ? (
-              <>
-                <Pause className="w-3 h-3" /> Pause
-              </>
-            ) : (
-              <>
-                <Play className="w-3 h-3" /> Recite
-              </>
-            )}
-          </button>
+          {poem.pdfUrl && tab === "poem" && (
+            <div className="flex items-center gap-1 text-[11px] font-sans">
+              <button
+                type="button"
+                onClick={() => setSelfFormat("pdf")}
+                className={`px-2 py-0.5 uppercase border cursor-pointer ${
+                  selfFormat === "pdf"
+                    ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                    : "border-transparent text-[#CBB3AC] light:text-[#5D4F52]"
+                }`}
+              >
+                PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelfFormat("verse")}
+                className={`px-2 py-0.5 uppercase border cursor-pointer ${
+                  selfFormat === "verse"
+                    ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                    : "border-transparent text-[#CBB3AC] light:text-[#5D4F52]"
+                }`}
+              >
+                Text
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Tab Body */}
-      {tab === "poem" && (
+      {/* Scheduled Midnight Release Lock Screen */}
+      {isScheduledLocked ? (
+        <div className="flex-1 flex flex-col items-center justify-center px-6 py-10 text-center space-y-3">
+          <span className="font-sans text-xs tracking-[0.22em] uppercase text-[#DFA69E] light:text-[#9A5B58]">
+            Scheduled Midnight Release
+          </span>
+          <h3 className="font-heading text-3xl">Unlocks Soon</h3>
+          <p className="font-mono tabular-nums text-xl text-[#DFA69E] light:text-[#9A5B58]">
+            {formatCountdown(publishAtMs - countdownNow)}
+          </p>
+          <p className="font-sans text-xs text-[#CBB3AC] light:text-[#5D4F52] max-w-xs">
+            This piece is sealed in the sanctuary until its scheduled release hour.
+          </p>
+        </div>
+      ) : (
         <>
-          {/* Typography & Focus Bar */}
-          <div className="px-5 py-2 border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/12 flex items-center justify-between gap-2 text-[11px] font-sans text-[#CBB3AC] light:text-[#5D4F52]">
-            <div className="flex items-center gap-1">
-              {(["sm", "md", "lg"] as const).map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setFontSize(sz)}
-                  className={`px-1.5 py-0.5 uppercase border cursor-pointer ${
-                    fontSize === sz
-                      ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
-                      : "border-transparent hover:text-[#DFA69E]"
-                  }`}
-                >
-                  {sz === "sm" ? "A-" : sz === "md" ? "A" : "A+"}
-                </button>
-              ))}
-              <span className="mx-1 opacity-40">|</span>
-              <button
-                type="button"
-                onClick={() =>
-                  setLineSpacing((s) => (s === "airy" ? "snug" : "airy"))
-                }
-                className="px-1.5 py-0.5 uppercase hover:text-[#DFA69E] cursor-pointer"
-              >
-                {lineSpacing === "airy" ? "Airy" : "Snug"}
-              </button>
+          {tab === "poem" && poem.pdfUrl && selfFormat === "pdf" && (
+            <div className="flex-1 overflow-hidden flex flex-col">
+              <PdfPoemViewer pdfUrl={poem.pdfUrl} title={poem.title} />
             </div>
-            <button
-              type="button"
-              onClick={() => setFocusMode((f) => !f)}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 uppercase border cursor-pointer ${
-                focusMode
-                  ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
-                  : "border-[#DFA69E]/20 light:border-[#8A5C5A]/20"
-              }`}
-            >
-              <Eye className="w-3 h-3" />
-              Focus Stanza
-            </button>
-          </div>
+          )}
 
-          <div className="px-5 py-5 overflow-y-auto flex-1 space-y-6">
-            <p className="font-heading italic text-base text-[#CBB3AC] light:text-[#5D4F52]">
-              {poem.dedication}
-            </p>
-            <div className="space-y-5">
-              {poem.stanzas.map((stanza, sIdx) => {
-                const isActive =
-                  recitingStanza === sIdx ||
-                  (focusMode && focusedStanza === sIdx);
-                const dimmed =
-                  (focusMode && focusedStanza !== sIdx) ||
-                  (recitingStanza !== null && recitingStanza !== sIdx);
+          {tab === "poem" && (!poem.pdfUrl || selfFormat === "verse") && (
+            <>
+              {/* Typography, Ink Reveal, Translation & Focus Bar */}
+              <div className="px-5 py-2 border-b border-[#DFA69E]/12 light:border-[#8A5C5A]/12 flex flex-wrap items-center justify-between gap-2 text-[11px] font-sans text-[#CBB3AC] light:text-[#5D4F52]">
+                <div className="flex items-center gap-1">
+                  {(["sm", "md", "lg"] as const).map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setFontSize(sz)}
+                      className={`px-1.5 py-0.5 uppercase border cursor-pointer ${
+                        fontSize === sz
+                          ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                          : "border-transparent hover:text-[#DFA69E]"
+                      }`}
+                    >
+                      {sz === "sm" ? "A-" : sz === "md" ? "A" : "A+"}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLineSpacing((s) => (s === "airy" ? "snug" : "airy"))
+                    }
+                    className="px-1.5 py-0.5 uppercase hover:text-[#DFA69E] cursor-pointer"
+                  >
+                    {lineSpacing === "airy" ? "Airy" : "Snug"}
+                  </button>
+                </div>
 
-                return (
-                  <div
-                    key={sIdx}
-                    onClick={() => setFocusedStanza(sIdx)}
-                    className={`group relative transition-opacity duration-200 cursor-pointer space-y-1 ${
-                      dimmed ? "opacity-30 hover:opacity-75" : "opacity-100"
-                    } ${
-                      isActive && recitingStanza === sIdx
-                        ? "pl-3 border-l border-[#DFA69E] light:border-[#9A5B58]"
-                        : ""
+                <div className="flex items-center gap-1.5">
+                  {poem.translationStanzas && poem.translationStanzas.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTranslation((v) => !v)}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 uppercase border cursor-pointer ${
+                        showTranslation
+                          ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                          : "border-[#DFA69E]/20 light:border-[#8A5C5A]/20"
+                      }`}
+                    >
+                      <Languages className="w-3 h-3" />
+                      {showTranslation
+                        ? "Original"
+                        : poem.translationLanguage || "Translate"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setInkReveal((r) => !r)}
+                    className={`px-2 py-0.5 uppercase border cursor-pointer ${
+                      inkReveal
+                        ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                        : "border-[#DFA69E]/20 light:border-[#8A5C5A]/20"
                     }`}
                   >
-                    {stanza.map((line, lIdx) => (
-                      <p
-                        key={lIdx}
-                        className={`font-heading ${textSizeClass} ${leadingClass}`}
-                      >
-                        {line}
-                      </p>
-                    ))}
-                    <div className="pt-1 flex items-center gap-3 opacity-0 group-hover:opacity-100 transition-opacity text-[11px] font-sans uppercase tracking-wider text-[#CBB3AC] light:text-[#5D4F52]">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSaveStanza(poem, stanza);
-                        }}
-                        className="hover:text-[#DFA69E] light:hover:text-[#9A5B58] cursor-pointer"
-                      >
-                        Save Lines
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onOpenQuoteCard(poem, sIdx);
-                        }}
-                        className="hover:text-[#DFA69E] light:hover:text-[#9A5B58] cursor-pointer"
-                      >
-                        Share Card
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Quiet Emotional Resonance Bar */}
-            <div className="pt-4 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 space-y-2">
-              <p className="font-sans text-[11px] tracking-[0.18em] uppercase text-[#CBB3AC] light:text-[#5D4F52]">
-                Quiet Resonance
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    ["stayed", "This stayed with me", resonances.stayed],
-                    ["midnight", "Read at 2 AM", resonances.midnight],
-                    ["needed", "Needed these words", resonances.needed],
-                  ] as const
-                ).map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => onReact(poem.id, key)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-sans border border-[#DFA69E]/22 hover:border-[#DFA69E] text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/22 light:text-[#5D4F52] light:hover:border-[#9A5B58] light:hover:text-[#9A5B58] cursor-pointer transition-colors"
-                  >
-                    <Heart className="w-3 h-3" />
-                    <span>{label}</span>
-                    <span className="font-mono tabular-nums text-[#DFA69E] light:text-[#9A5B58]">
-                      {count}
-                    </span>
+                    Ink Reveal
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    onClick={() => setFocusMode((f) => !f)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 uppercase border cursor-pointer ${
+                      focusMode
+                        ? "border-[#DFA69E] text-[#DFA69E] light:border-[#9A5B58] light:text-[#9A5B58]"
+                        : "border-[#DFA69E]/20 light:border-[#8A5C5A]/20"
+                    }`}
+                  >
+                    <Eye className="w-3 h-3" />
+                    Focus
+                  </button>
+                </div>
+              </div>
+
+              <div className="px-5 py-5 overflow-y-auto flex-1 space-y-6">
+                {poem.coverImageUrl && (
+                  <img
+                    src={poem.coverImageUrl}
+                    alt={`${poem.title} artwork`}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-36 object-cover border border-[#DFA69E]/20 light:border-[#8A5C5A]/20"
+                  />
+                )}
+                <p className="font-heading italic text-base text-[#CBB3AC] light:text-[#5D4F52]">
+                  {poem.dedication}
+                </p>
+                <div className={`space-y-5 ${layoutClass}`}>
+                  {activeStanzas.map((stanza, sIdx) => {
+                    const isActive =
+                      recitingStanza === sIdx ||
+                      (focusMode && focusedStanza === sIdx);
+                    const dimmed =
+                      (focusMode && focusedStanza !== sIdx) ||
+                      (recitingStanza !== null && recitingStanza !== sIdx);
+
+                    return (
+                      <div
+                        key={sIdx}
+                        onClick={() => setFocusedStanza(sIdx)}
+                        className={`group relative transition-opacity duration-300 cursor-pointer space-y-1 ${
+                          dimmed ? "opacity-30 hover:opacity-75" : "opacity-100"
+                        } ${
+                          isActive && recitingStanza === sIdx
+                            ? "pl-3 border-l border-[#DFA69E] light:border-[#9A5B58]"
+                            : ""
+                        }`}
+                      >
+                        {stanza.map((line, lIdx) => {
+                          const globalIdx = runningLineIdx++;
+                          const visibleByInk = !inkReveal || globalIdx < revealedCount;
+                          const hKey = `${sIdx}:${lIdx}`;
+                          const existingHighlight = highlights.find(
+                            (h) => h.poemId === poem.id && h.key === hKey
+                          );
+                          const staggerPad =
+                            poem.layoutStyle === "staggered" && lIdx % 2 === 1
+                              ? "pl-6"
+                              : "";
+
+                          return (
+                            <div key={lIdx} className={staggerPad}>
+                              <p
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onToggleLineHighlight(poem.id, hKey, line);
+                                }}
+                                title="Tap line to highlight"
+                                className={`font-heading ${textSizeClass} ${leadingClass} transition-opacity duration-500 ${
+                                  visibleByInk ? "opacity-100" : "opacity-0"
+                                } ${
+                                  existingHighlight
+                                    ? "bg-[#DFA69E]/20 text-[#F3E1D3] px-1 -mx-1 light:bg-[#9A5B58]/15 light:text-[#1C1618]"
+                                    : "hover:text-[#DFA69E] light:hover:text-[#9A5B58]"
+                                }`}
+                              >
+                                {line}
+                              </p>
+                              {existingHighlight && (
+                                <div className="mt-1 mb-2 text-[11px] font-sans text-[#DFA69E] light:text-[#9A5B58] flex items-center gap-2">
+                                  <Highlighter className="w-3 h-3 shrink-0" />
+                                  {editingNoteKey === hKey ? (
+                                    <form
+                                      className="flex-1 flex gap-1.5"
+                                      onSubmit={(e) => {
+                                        e.preventDefault();
+                                        onToggleLineHighlight(
+                                          poem.id,
+                                          hKey,
+                                          line,
+                                          noteDraft
+                                        );
+                                        setEditingNoteKey(null);
+                                      }}
+                                    >
+                                      <input
+                                        type="text"
+                                        value={noteDraft}
+                                        onChange={(e) => setNoteDraft(e.target.value)}
+                                        placeholder="Private margin note..."
+                                        className="flex-1 px-2 py-0.5 bg-black/30 border border-[#DFA69E]/30 text-[#F3E1D3] light:bg-white light:text-[#1C1618]"
+                                        autoFocus
+                                      />
+                                      <button
+                                        type="submit"
+                                        className="px-2 py-0.5 bg-[#DFA69E] text-[#0E090B] uppercase cursor-pointer"
+                                      >
+                                        Save
+                                      </button>
+                                    </form>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingNoteKey(hKey);
+                                        setNoteDraft(existingHighlight.note || "");
+                                      }}
+                                      className="italic hover:underline cursor-pointer"
+                                    >
+                                      {existingHighlight.note || "+ Add private note"}
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                        <div className="pt-1 flex items-center gap-3 opacity-0 group-hover:opacity-100 transition-opacity text-[11px] font-sans uppercase tracking-wider text-[#CBB3AC] light:text-[#5D4F52]">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSaveStanza(poem, stanza);
+                            }}
+                            className="hover:text-[#DFA69E] light:hover:text-[#9A5B58] cursor-pointer"
+                          >
+                            Save Lines
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenQuoteCard(poem, sIdx);
+                            }}
+                            className="hover:text-[#DFA69E] light:hover:text-[#9A5B58] cursor-pointer"
+                          >
+                            Share Card
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Quiet Emotional Resonance Bar */}
+                <div className="pt-4 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 space-y-2">
+                  <p className="font-sans text-[11px] tracking-[0.18em] uppercase text-[#CBB3AC] light:text-[#5D4F52]">
+                    Quiet Resonance
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["stayed", "This stayed with me", resonances.stayed],
+                        ["midnight", "Read at 2 AM", resonances.midnight],
+                        ["needed", "Needed these words", resonances.needed],
+                      ] as const
+                    ).map(([key, label, count]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => onReact(poem.id, key)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-sans border border-[#DFA69E]/22 hover:border-[#DFA69E] text-[#CBB3AC] hover:text-[#DFA69E] light:border-[#8A5C5A]/22 light:text-[#5D4F52] light:hover:border-[#9A5B58] light:hover:text-[#9A5B58] cursor-pointer transition-colors"
+                      >
+                        <Heart className="w-3 h-3" />
+                        <span>{label}</span>
+                        <span className="font-mono tabular-nums text-[#DFA69E] light:text-[#9A5B58]">
+                          {count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {tab === "notes" && (
+            <div className="px-5 py-5 overflow-y-auto flex-1 space-y-5">
+              <div className="text-xs font-sans tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                {poem.volume} &middot; {poem.writtenDate}
+              </div>
+              <div>
+                <h3 className="font-heading text-2xl mb-2">
+                  Author&apos;s Margin Note
+                </h3>
+                <p className="font-sans text-sm leading-relaxed text-[#CBB3AC] light:text-[#5D4F52]">
+                  {poem.marginNote ||
+                    "Written in solitude and kept intact inside the sanctuary archive."}
+                </p>
+              </div>
+              <div className="pt-4 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 space-y-2">
+                <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Atmosphere &amp; Recitation</span>
+                </div>
+                <p className="font-sans text-xs text-[#CBB3AC] light:text-[#5D4F52]">
+                  3D Sanctuary Mood:{" "}
+                  <strong className="font-medium capitalize">
+                    {poem.moodEffect}
+                  </strong>
+                  . Choose <strong>Read Aloud</strong> above to hear this manuscript
+                  read stanza by stanza.
+                </p>
               </div>
             </div>
-          </div>
-        </>
-      )}
+          )}
 
-      {tab === "notes" && (
-        <div className="px-5 py-5 overflow-y-auto flex-1 space-y-5">
-          <div className="text-xs font-sans tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
-            {poem.volume} &middot; {poem.writtenDate}
-          </div>
-          <div>
-            <h3 className="font-heading text-2xl mb-2">Author&apos;s Margin Note</h3>
-            <p className="font-sans text-sm leading-relaxed text-[#CBB3AC] light:text-[#5D4F52]">
-              {poem.marginNote ||
-                "Written in solitude and kept intact inside the sanctuary archive."}
-            </p>
-          </div>
-          <div className="pt-4 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 space-y-2">
-            <div className="flex items-center gap-2 text-xs uppercase tracking-wider text-[#DFA69E] light:text-[#9A5B58]">
-              <Volume2 className="w-3.5 h-3.5" />
-              <span>Atmosphere &amp; Recitation</span>
-            </div>
-            <p className="font-sans text-xs text-[#CBB3AC] light:text-[#5D4F52]">
-              3D Sanctuary Mood:{" "}
-              <strong className="font-medium capitalize">
-                {poem.moodEffect}
-              </strong>
-              . Click Recite above for synchronized stanza-by-stanza spoken
-              reading.
-            </p>
-          </div>
-        </div>
-      )}
-
-      {tab === "whispers" && (
-        <div className="px-5 py-4 overflow-y-auto flex-1 space-y-4">
-          <form onSubmit={(e) => void handleWhisperSubmit(e)} className="space-y-2.5">
-            <div className="flex items-center gap-2 text-xs tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Leave a Whisper</span>
-            </div>
-            <input
-              type="text"
-              value={whisperName}
-              onChange={(e) => setWhisperName(e.target.value)}
-              placeholder="Your name or Anonymous"
-              maxLength={48}
-              className="w-full px-3 py-1.5 text-xs bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] light:bg-white/70 light:border-[#8A5C5A]/25 light:text-[#1C1618]"
-            />
-            <textarea
-              value={whisperMsg}
-              onChange={(e) => setWhisperMsg(e.target.value)}
-              placeholder="Share a quiet reflection on these lines..."
-              maxLength={200}
-              rows={2}
-              className="w-full px-3 py-2 text-xs bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] light:bg-white/70 light:border-[#8A5C5A]/25 light:text-[#1C1618] resize-none"
-            />
-            <div className="flex items-center justify-between gap-2">
-              <select
-                value={whisperTag}
-                onChange={(e) => setWhisperTag(e.target.value)}
-                className="px-2 py-1 text-[11px] bg-[#161013] border border-[#DFA69E]/25 text-[#CBB3AC] light:bg-white light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+          {tab === "whispers" && (
+            <div className="px-5 py-4 overflow-y-auto flex-1 space-y-4">
+              <form
+                onSubmit={(e) => void handleWhisperSubmit(e)}
+                className="space-y-2.5"
               >
-                <option value="This stayed with me">This stayed with me</option>
-                <option value="Read at 2 AM">Read at 2 AM</option>
-                <option value="Needed these words">Needed these words</option>
-              </select>
-              <button
-                type="submit"
-                disabled={submittingWhisper || !whisperMsg.trim()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-semibold tracking-wider uppercase bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] disabled:opacity-45 cursor-pointer"
-              >
-                <Sparkles className="w-3 h-3" />
-                {submittingWhisper ? "Leaving..." : "Leave Whisper"}
-              </button>
-            </div>
-          </form>
-
-          <div className="pt-3 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 space-y-3">
-            {whispers.length === 0 ? (
-              <p className="text-xs text-[#CBB3AC] light:text-[#5D4F52]">
-                No whispers left on this folio yet. Be the first to leave a quiet line.
-              </p>
-            ) : (
-              whispers.map((w) => (
-                <div
-                  key={w.id}
-                  className="py-2.5 border-b border-[#DFA69E]/10 light:border-[#8A5C5A]/10 space-y-1"
-                >
-                  <div className="flex items-center justify-between text-[11px] text-[#CBB3AC] light:text-[#5D4F52]">
-                    <span className="text-[#DFA69E] light:text-[#9A5B58] font-medium">
-                      {w.authorName}
-                    </span>
-                    <span>{w.resonanceTag}</span>
-                  </div>
-                  <p className="font-heading italic text-base leading-snug">
-                    “{w.message}”
-                  </p>
+                <div className="flex items-center gap-2 text-xs tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Leave a Whisper</span>
                 </div>
-              ))
-            )}
-          </div>
-        </div>
+                <input
+                  type="text"
+                  value={whisperName}
+                  onChange={(e) => setWhisperName(e.target.value)}
+                  placeholder="Your name or Anonymous"
+                  maxLength={48}
+                  className="w-full px-3 py-1.5 text-xs bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] light:bg-white/70 light:border-[#8A5C5A]/25 light:text-[#1C1618]"
+                />
+                <textarea
+                  value={whisperMsg}
+                  onChange={(e) => setWhisperMsg(e.target.value)}
+                  placeholder="Share a quiet reflection on these lines..."
+                  maxLength={200}
+                  rows={2}
+                  className="w-full px-3 py-2 text-xs bg-black/25 border border-[#DFA69E]/25 text-[#F3E1D3] light:bg-white/70 light:border-[#8A5C5A]/25 light:text-[#1C1618] resize-none"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <select
+                    value={whisperTag}
+                    onChange={(e) => setWhisperTag(e.target.value)}
+                    className="px-2 py-1 text-[11px] bg-[#161013] border border-[#DFA69E]/25 text-[#CBB3AC] light:bg-white light:border-[#8A5C5A]/25 light:text-[#5D4F52]"
+                  >
+                    <option value="This stayed with me">
+                      This stayed with me
+                    </option>
+                    <option value="Read at 2 AM">Read at 2 AM</option>
+                    <option value="Needed these words">
+                      Needed these words
+                    </option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={submittingWhisper || !whisperMsg.trim()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-sans font-semibold tracking-wider uppercase bg-[#DFA69E] text-[#0E090B] light:bg-[#9A5B58] light:text-[#FBF7F2] disabled:opacity-45 cursor-pointer"
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    {submittingWhisper ? "Leaving..." : "Leave Whisper"}
+                  </button>
+                </div>
+              </form>
+
+              <div className="pt-3 border-t border-[#DFA69E]/15 light:border-[#8A5C5A]/15 space-y-3">
+                {whispers.length === 0 ? (
+                  <p className="text-xs text-[#CBB3AC] light:text-[#5D4F52]">
+                    No whispers left on this folio yet. Be the first to leave a
+                    quiet line.
+                  </p>
+                ) : (
+                  whispers.map((w) => (
+                    <div
+                      key={w.id}
+                      className="py-2.5 border-b border-[#DFA69E]/10 light:border-[#8A5C5A]/10 space-y-1"
+                    >
+                      <div className="flex items-center justify-between text-[11px] text-[#CBB3AC] light:text-[#5D4F52]">
+                        <span className="text-[#DFA69E] light:text-[#9A5B58] font-medium">
+                          {w.authorName}
+                        </span>
+                        <span>{w.resonanceTag}</span>
+                      </div>
+                      <p className="font-heading italic text-base leading-snug">
+                        “{w.message}”
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* Footer Navigation */}

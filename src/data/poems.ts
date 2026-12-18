@@ -1,4 +1,5 @@
 export type MoodEffect = "motes" | "rain" | "dawn" | "embers";
+export type PoemLayoutStyle = "free-verse" | "centered" | "staggered" | "prose";
 
 export interface PoemItem {
   id: string;
@@ -14,6 +15,14 @@ export interface PoemItem {
   writtenDate: string;
   moodEffect: MoodEffect;
   audioUrl?: string;
+  pdfUrl?: string;
+  coverImageUrl?: string;
+  layoutStyle?: PoemLayoutStyle;
+  translationLanguage?: string;
+  translationTitle?: string;
+  translationStanzas?: string[][];
+  publishAt?: string;
+  viewCount?: number;
   published?: boolean;
   sortOrder?: number;
 }
@@ -25,6 +34,22 @@ export interface WhisperItem {
   message: string;
   resonanceTag: string;
   createdAt: string;
+}
+
+export interface PromptItem {
+  id: string;
+  promptText: string;
+  authorAlias: string;
+  approved: boolean;
+  createdAt: string;
+}
+
+export interface MoodJourney {
+  id: string;
+  title: string;
+  subtitle: string;
+  mood: MoodEffect;
+  poemIds: string[];
 }
 
 export interface PoemResonanceCounts {
@@ -315,6 +340,47 @@ export const INITIAL_WHISPERS: WhisperItem[] = [
     message: "As if weight alone could keep a bloom alive — needed to hear that tonight.",
     resonanceTag: "Needed these words",
     createdAt: "2026-12-03T22:18:00Z",
+  },
+];
+
+export const MOOD_JOURNEYS: MoodJourney[] = [
+  {
+    id: "midnight-thoughts",
+    title: "2 AM Overthinking",
+    subtitle: "Quiet corridors of memory, closed doors, and unanswered silence",
+    mood: "motes",
+    poemIds: ["1", "2", "3"],
+  },
+  {
+    id: "rain-and-release",
+    title: "Healing & Rain",
+    subtitle: "Stormwater on glass, letting go, and softening what hardened",
+    mood: "rain",
+    poemIds: ["4", "5", "6"],
+  },
+  {
+    id: "ember-to-dawn",
+    title: "From Ember to First Light",
+    subtitle: "The complete arc from late-night candleglow to daybreak",
+    mood: "dawn",
+    poemIds: ["1", "4", "6"],
+  },
+];
+
+export const INITIAL_PROMPTS: PromptItem[] = [
+  {
+    id: "pr-1",
+    promptText: "I still keep the draft I typed at 3:12 AM and never hit send on.",
+    authorAlias: "Anonymous",
+    approved: true,
+    createdAt: "2026-12-01T03:12:00Z",
+  },
+  {
+    id: "pr-2",
+    promptText: "Sometimes the heaviest goodbyes happen while both people are still smiling.",
+    authorAlias: "L.M.",
+    approved: true,
+    createdAt: "2026-12-05T23:45:00Z",
   },
 ];
 

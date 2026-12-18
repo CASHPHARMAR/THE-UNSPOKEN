@@ -12,18 +12,18 @@ export const GrafanaAdminLogin: React.FC<GrafanaAdminLoginProps> = ({
   onSuccess,
   onBack,
 }) => {
-  const [identifier, setIdentifier] = useState("calvin@theunspoken.art");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent, bypass = false) => {
+  const handleSubmit = async (e: React.FormEvent, anonymous = false) => {
     e.preventDefault();
     setLoading(true);
     setError(null);
     try {
-      const res = await signInAdmin(identifier, password, bypass);
+      const res = await signInAdmin(identifier, password, anonymous);
       if (res.session) {
         onSuccess(res.session);
       } else {
@@ -53,10 +53,10 @@ export const GrafanaAdminLogin: React.FC<GrafanaAdminLoginProps> = ({
           className="inline-flex items-center gap-2 text-xs font-medium text-[#9fa7b3] hover:text-white transition-colors cursor-pointer"
         >
           <ArrowLeft className="w-4 h-4" />
-          Back to 3D Sanctuary
+          Back to Site
         </button>
         <span className="font-mono text-xs text-[#8e95a2]">
-          {isSupabaseConfigured ? "Supabase Auth Ready" : "Studio Preview Mode"}
+          {isSupabaseConfigured ? "Cloud Ready" : "Local Mode"} &middot; /zxc
         </span>
       </div>
 
@@ -107,10 +107,10 @@ export const GrafanaAdminLogin: React.FC<GrafanaAdminLoginProps> = ({
               </svg>
             </div>
             <h1 className="text-[22px] font-semibold tracking-tight text-white">
-              Welcome to The Unspoken
+              Console Login
             </h1>
             <p className="text-xs text-[#8e95a2] mt-1">
-              Author Studio &middot; Poetry Anthology Console
+              Anonymous Workspace &middot; /zxc
             </p>
           </div>
 
@@ -133,8 +133,8 @@ export const GrafanaAdminLogin: React.FC<GrafanaAdminLoginProps> = ({
                 type="text"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="email or username"
-                required
+                placeholder="email or username (optional)"
+                autoComplete="off"
                 className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white placeholder:text-[#6e7681] focus:outline-none focus:border-[#3871dc]"
               />
             </div>
@@ -152,7 +152,8 @@ export const GrafanaAdminLogin: React.FC<GrafanaAdminLoginProps> = ({
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password (optional in preview)"
+                  placeholder="password (optional)"
+                  autoComplete="off"
                   className="w-full h-9 pl-3 pr-9 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white placeholder:text-[#6e7681] focus:outline-none focus:border-[#3871dc]"
                 />
                 <button
@@ -196,14 +197,14 @@ export const GrafanaAdminLogin: React.FC<GrafanaAdminLoginProps> = ({
             className="w-full h-9 rounded-sm bg-[#22252b] hover:bg-[#2a2e36] border border-[#2c3235] text-xs font-medium text-[#ccccdc] hover:text-white transition-colors cursor-pointer flex items-center justify-center gap-2"
           >
             <ShieldCheck className="w-4 h-4 text-[#FF9830]" />
-            Continue to Author Studio (Security Later)
+            Continue Anonymously
           </button>
         </div>
       </main>
 
       {/* Grafana-style minimal footer */}
       <footer className="relative z-10 px-6 py-4 text-center text-[11px] text-[#6e7681]">
-        The Unspoken Studio &middot; Grafana-inspired CMS Interface
+        Console &middot; Anonymous Mode
       </footer>
     </div>
   );

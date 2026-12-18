@@ -355,24 +355,29 @@ export function paintHeroSpreadPageCanvas(
     ctx.arc(width / 2, ruleY, 3.5, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.textAlign = "left";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#8a6d70";
+    ctx.font = '500 15px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(poem ? poem.volume.toUpperCase() : "PRELUDE", width / 2, ruleY + 62);
+
     ctx.fillStyle = "#2b2523";
-    ctx.font = '400 25px "Cormorant Garamond", Georgia, serif';
-    const linesToDraw = poem
-      ? poem.stanzas.flatMap((stanza, idx) =>
-          idx === 0 ? stanza : ["", ...stanza]
-        ).slice(0, 10)
+    ctx.font = 'italic 400 26px "Cormorant Garamond", Georgia, serif';
+    const cueLines = poem
+      ? [
+          "Title illuminated in the sanctuary.",
+          "Select this title from the gallery",
+          "to open its full manuscript",
+          "and choose silent reading or",
+          "spoken-word recitation.",
+        ]
       : [
-          "What is left unsaid echoes louder",
-          "than any confession whispered in the dark—",
-          "it waits inside the folded margin,",
-          "a lantern trembling in the quiet study.",
-          "",
-          "Turn the page, and step inside",
-          "the chambers where each verse lives.",
+          "Enter the candlelit chamber,",
+          "where each floating volume holds",
+          "only its title until you tap",
+          "to read or listen aloud.",
         ];
-    linesToDraw.forEach((line, i) => {
-      ctx.fillText(line, 106, ruleY + 72 + i * 44);
+    cueLines.forEach((line, i) => {
+      ctx.fillText(line, width / 2, ruleY + 130 + i * 44);
     });
 
     ctx.textAlign = "center";
@@ -412,66 +417,53 @@ export function createPoemSpreadTexture(
   if (side === "left") {
     ctx.textAlign = "center";
     ctx.fillStyle = "#9b7478";
-    ctx.font = 'italic 600 44px "Cormorant Garamond", Georgia, serif';
-    ctx.fillText(poem.number, width / 2, 220);
+    ctx.font = 'italic 600 54px "Cormorant Garamond", Georgia, serif';
+    ctx.fillText(poem.number, width / 2, 340);
 
-    ctx.fillStyle = "#1b1918";
-    ctx.font = '500 48px "Cormorant Garamond", Georgia, serif';
-    const titleLines = wrapLines(ctx, poem.title, width - 170);
-    titleLines.forEach((line, idx) => {
-      ctx.fillText(line, width / 2, 315 + idx * 58);
-    });
-
-    const ruleY = 335 + titleLines.length * 58;
-    ctx.strokeStyle = "rgba(184,149,152,0.6)";
+    ctx.strokeStyle = "rgba(184,149,152,0.55)";
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(width / 2 - 70, ruleY);
-    ctx.lineTo(width / 2 + 70, ruleY);
+    ctx.moveTo(width / 2 - 58, 390);
+    ctx.lineTo(width / 2 + 58, 390);
     ctx.stroke();
 
     ctx.fillStyle = "#6e6562";
     ctx.font = '500 17px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText(poem.volume.toUpperCase(), width / 2, 465);
+
+    ctx.fillStyle = "#8a6d70";
+    ctx.font = 'italic 400 22px "Cormorant Garamond", Georgia, serif';
     ctx.fillText(
-      `${poem.theme.toUpperCase()}  ·  ${poem.time.toUpperCase()} READ`,
+      poem.pdfUrl ? "PDF Manuscript" : "Illustrated Folio",
       width / 2,
-      ruleY + 46
+      540
     );
-
-    ctx.fillStyle = "#3c3533";
-    ctx.font = 'italic 400 28px "Cormorant Garamond", Georgia, serif';
-    const excerptLines = wrapLines(ctx, `“${poem.excerpt}”`, width - 190);
-    excerptLines.forEach((line, idx) => {
-      ctx.fillText(line, width / 2, ruleY + 130 + idx * 42);
-    });
-
-    ctx.fillStyle = "#8a6d70";
-    ctx.font = 'italic 400 21px "Cormorant Garamond", Georgia, serif';
-    const dedLines = wrapLines(ctx, poem.dedication, width - 220);
-    dedLines.forEach((line, idx) => {
-      ctx.fillText(line, width / 2, 835 + idx * 30);
-    });
   } else {
-    ctx.textAlign = "left";
-    ctx.fillStyle = "#8a6d70";
-    ctx.font = '500 15px "Plus Jakarta Sans", sans-serif';
-    ctx.fillText(poem.title.toUpperCase(), 96, 118);
-
-    ctx.fillStyle = "#221d1c";
-    ctx.font = '400 24px "Cormorant Garamond", Georgia, serif';
-    let y = 195;
-    for (const stanza of poem.stanzas) {
-      for (const line of stanza) {
-        const wrapped = wrapLines(ctx, line, width - 180);
-        for (const wl of wrapped) {
-          ctx.fillText(wl, 96, y);
-          y += 38;
-        }
-      }
-      y += 28;
-    }
-
     ctx.textAlign = "center";
+    ctx.fillStyle = "#8a6d70";
+    ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText("TITLE", width / 2, 270);
+
+    ctx.fillStyle = "#1b1918";
+    ctx.font = '500 54px "Cormorant Garamond", Georgia, serif';
+    const titleLines = wrapLines(ctx, poem.title, width - 160);
+    const startY = 395 - Math.max(0, titleLines.length - 1) * 28;
+    titleLines.forEach((line, idx) => {
+      ctx.fillText(line, width / 2, startY + idx * 64);
+    });
+
+    const ruleY = startY + titleLines.length * 64 + 26;
+    ctx.strokeStyle = "rgba(184,149,152,0.6)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(width / 2 - 72, ruleY);
+    ctx.lineTo(width / 2 + 72, ruleY);
+    ctx.stroke();
+
+    ctx.fillStyle = "#8a6d70";
+    ctx.font = '500 16px "Plus Jakarta Sans", sans-serif';
+    ctx.fillText("TAP TITLE TO OPEN", width / 2, ruleY + 66);
+
     ctx.fillStyle = "#8a6d70";
     ctx.font = '400 19px "Cormorant Garamond", Georgia, serif';
     ctx.fillText(`— ${poem.number} —`, width / 2, 926);

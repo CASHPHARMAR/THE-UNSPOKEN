@@ -1,38 +1,47 @@
 import React, { useMemo, useState } from "react";
 import {
   ArrowLeft,
+  BarChart3,
   BookOpen,
+  Calendar,
   Check,
+  Copy,
   Database,
   Edit3,
-  LogOut,
+  FileText,
+  Image,
   MessageSquare,
+  Music,
   Plus,
+  Shield,
   Trash2,
   Upload,
 } from "lucide-react";
 import type {
   MoodEffect,
   PoemItem,
+  PoemLayoutStyle,
   PoemResonanceCounts,
+  PromptItem,
   WhisperItem,
 } from "../../data/poems";
+import { extractPdfPoemData } from "../../lib/pdfTools";
 import { isSupabaseConfigured } from "../../lib/supabase";
 import {
   seedStarterPoemsToSupabase,
-  type AdminSession,
+  uploadMediaFile,
 } from "../../services/poetryBackend";
 
 interface AdminDashboardProps {
-  session: AdminSession;
   poems: PoemItem[];
   whispers: WhisperItem[];
+  prompts: PromptItem[];
   resonances: Record<string, PoemResonanceCounts>;
-  onSavePoem: (poem: PoemItem) => Promise<void>;
-  onDeletePoem: (poemId: string) => Promise<void>;
-  onDeleteWhisper: (whisperId: string) => Promise<void>;
+  onSavePoem: (poem: PoemItem) => Promise<{ cloudSynced: boolean; error?: string }>;
+  onDeletePoem: (poemId: string) => Promise<{ cloudSynced: boolean; error?: string }>;
+  onDeleteWhisper: (whisperId: string) => Promise<{ cloudSynced: boolean; error?: string }>;
+  onDeletePrompt: (promptId: string) => Promise<{ cloudSynced: boolean; error?: string }>;
   onRefreshData: () => Promise<void>;
-  onSignOut: () => Promise<void>;
   onBackToSanctuary: () => void;
 }
 
@@ -61,42 +70,67 @@ function createBlankPoem(nextIndex: number): PoemItem {
     time: "3 min",
     writtenDate: "December 2026",
     moodEffect: "motes",
+    layoutStyle: "free-verse",
     excerpt: "",
     dedication: "",
     marginNote: "",
     audioUrl: "",
+    pdfUrl: "",
+    coverImageUrl: "",
+    translationLanguage: "",
+    translationTitle: "",
+    publishAt: "",
     published: true,
     sortOrder: nextIndex + 1,
     stanzas: [[""]],
   };
 }
 
+const PRODUCTION_HARDENING_SQL = `-- Run in Supabase SQL Editor when ready to restrict admin writes:
+drop policy if exists "Anon write poems" on public.poems;
+create policy "Admin write poems"
+  on public.poems for all
+  to authenticated
+  using (auth.jwt() ->> 'email' = 'YOUR_ADMIN_EMAIL')
+  with check (auth.jwt() ->> 'email' = 'YOUR_ADMIN_EMAIL');
+
+drop policy if exists "Anon delete whispers" on public.whispers;
+create policy "Admin delete whispers"
+  on public.whispers for delete
+  to authenticated
+  using (auth.jwt() ->> 'email' = 'YOUR_ADMIN_EMAIL');`;
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
-  session,
   poems,
   whispers,
+  prompts,
   resonances,
   onSavePoem,
   onDeletePoem,
   onDeleteWhisper,
+  onDeletePrompt,
   onRefreshData,
-  onSignOut,
   onBackToSanctuary,
 }) => {
   const [navTab, setNavTab] = useState<
-    "library" | "compose" | "whispers" | "backend"
+    "library" | "compose" | "analytics" | "whispers" | "backend"
   >("library");
   const [editingPoem, setEditingPoem] = useState<PoemItem>(() =>
     createBlankPoem(poems.length)
   );
   const [stanzasText, setStanzasText] = useState("");
+  const [translationText, setTranslationText] = useState("");
   const [saving, setSaving] = useState(false);
+  const [uploadingKind, setUploadingKind] = useState<
+    "pdf" | "audio" | "cover" | null
+  >(null);
   const [toast, setToast] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [copiedHardening, setCopiedHardening] = useState(false);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast(null), 2800);
+    window.setTimeout(() => setToast(null), 3200);
   };
 
   const totalResonances = useMemo(() => {
@@ -106,23 +140,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     );
   }, [resonances]);
 
-  const volumesCount = useMemo(
-    () => new Set(poems.map((p) => p.volume)).size,
+  const totalViews = useMemo(
+    () => poems.reduce((sum, p) => sum + (p.viewCount ?? 0), 0),
     [poems]
   );
-
-  const startNewPoem = () => {
-    const blank = createBlankPoem(poems.length);
-    setEditingPoem(blank);
-    setStanzasText("");
-    setNavTab("compose");
-  };
-
-  const startEditPoem = (poem: PoemItem) => {
-    setEditingPoem({ ...poem });
-    setStanzasText(poem.stanzas.map((s) => s.join("\n")).join("\n\n"));
-    setNavTab("compose");
-  };
 
   const parseStanzas = (raw: string): string[][] => {
     return raw
@@ -142,26 +163,125 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return `${mins} min`;
   };
 
+  const startNewPoem = () => {
+    const blank = createBlankPoem(poems.length);
+    setEditingPoem(blank);
+    setStanzasText("");
+    setTranslationText("");
+    setNavTab("compose");
+  };
+
+  const startEditPoem = (poem: PoemItem) => {
+    setEditingPoem({ ...poem });
+    setStanzasText(poem.stanzas.map((s) => s.join("\n")).join("\n\n"));
+    setTranslationText(
+      poem.translationStanzas
+        ? poem.translationStanzas.map((s) => s.join("\n")).join("\n\n")
+        : ""
+    );
+    setNavTab("compose");
+  };
+
+  const handlePdfUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingKind("pdf");
+    try {
+      const [extracted, uploaded] = await Promise.all([
+        extractPdfPoemData(file),
+        uploadMediaFile(file, "pdfs"),
+      ]);
+      const joinedStanzas = extracted.stanzas
+        .map((s) => s.join("\n"))
+        .join("\n\n");
+      setEditingPoem((prev) => ({
+        ...prev,
+        title: prev.title.trim() ? prev.title : extracted.titleSuggestion,
+        time: extracted.readTime,
+        pdfUrl: uploaded.url,
+      }));
+      if (!stanzasText.trim()) {
+        setStanzasText(joinedStanzas);
+      }
+      showToast(
+        uploaded.warning
+          ? `PDF loaded (${extracted.pageCount}p) · ${uploaded.warning}`
+          : `PDF uploaded (${extracted.pageCount} page${extracted.pageCount > 1 ? "s" : ""}) & Read-Aloud script extracted`
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not read PDF");
+    } finally {
+      setUploadingKind(null);
+      e.target.value = "";
+    }
+  };
+
+  const handleAudioUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingKind("audio");
+    try {
+      const uploaded = await uploadMediaFile(file, "audio");
+      setEditingPoem((prev) => ({ ...prev, audioUrl: uploaded.url }));
+      showToast(uploaded.warning || "Recitation audio attached.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Audio upload failed");
+    } finally {
+      setUploadingKind(null);
+      e.target.value = "";
+    }
+  };
+
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingKind("cover");
+    try {
+      const uploaded = await uploadMediaFile(file, "covers");
+      setEditingPoem((prev) => ({ ...prev, coverImageUrl: uploaded.url }));
+      showToast(uploaded.warning || "Cover artwork attached.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Cover upload failed");
+    } finally {
+      setUploadingKind(null);
+      e.target.value = "";
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = parseStanzas(stanzasText);
-    if (!editingPoem.title.trim() || parsed.length === 0) {
-      showToast("Title and at least one stanza are required.");
+    const hasPdf = Boolean(editingPoem.pdfUrl?.trim());
+    if (!editingPoem.title.trim() || (!hasPdf && parsed.length === 0)) {
+      showToast("Title and either a PDF file or poem stanzas are required.");
       return;
     }
 
     setSaving(true);
     try {
-      const firstLine = parsed[0]?.[0] || editingPoem.title;
+      const finalStanzas =
+        parsed.length > 0 ? parsed : [[editingPoem.title.trim()]];
+      const parsedTranslation = parseStanzas(translationText);
+      const firstLine = finalStanzas[0]?.[0] || editingPoem.title;
       const payload: PoemItem = {
         ...editingPoem,
         title: editingPoem.title.trim(),
         excerpt: editingPoem.excerpt.trim() || firstLine,
-        stanzas: parsed,
+        stanzas: finalStanzas,
+        translationStanzas:
+          parsedTranslation.length > 0 ? parsedTranslation : undefined,
         time: editingPoem.time.trim() || estimateReadTime(stanzasText),
       };
-      await onSavePoem(payload);
-      showToast(`Saved "${payload.title}" to Sanctuary`);
+      const result = await onSavePoem(payload);
+      showToast(
+        result.cloudSynced
+          ? result.error
+            ? `Synced "${payload.title}" (${result.error})`
+            : `Published "${payload.title}" to Cloud`
+          : result.error
+            ? `Saved locally (${result.error})`
+            : `Saved "${payload.title}" locally`
+      );
       setNavTab("library");
     } finally {
       setSaving(false);
@@ -182,7 +302,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           await onSavePoem({
             ...createBlankPoem(poems.length),
             ...item,
-            id: item.id || `poem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            id:
+              item.id ||
+              `poem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           });
         }
       }
@@ -200,7 +322,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "the-unspoken-anthology.json";
+    a.download = "anthology-export.json";
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -208,17 +330,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const handleSeedSupabase = async () => {
     setSeeding(true);
     try {
-      const ok = await seedStarterPoemsToSupabase();
-      if (ok) {
+      const res = await seedStarterPoemsToSupabase();
+      if (res.ok) {
         await onRefreshData();
         showToast("Synced anthology to Supabase.");
       } else {
-        showToast("Check Supabase credentials & schema.sql.");
+        showToast(
+          res.error
+            ? `Sync error: ${res.error}`
+            : "Check Supabase credentials & schema.sql."
+        );
       }
     } finally {
       setSeeding(false);
     }
   };
+
+  const previewStanzas = useMemo(() => parseStanzas(stanzasText), [stanzasText]);
+  const maxChartScore = useMemo(() => {
+    let best = 1;
+    for (const p of poems) {
+      const r = resonances[p.id];
+      const total = (r?.stayed ?? 0) + (r?.midnight ?? 0) + (r?.needed ?? 0);
+      best = Math.max(best, p.viewCount ?? 0, total);
+    }
+    return best;
+  }, [poems, resonances]);
 
   return (
     <div className="fixed inset-0 z-50 bg-[#111217] text-[#ccccdc] font-sans flex flex-col overflow-hidden">
@@ -229,9 +366,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <span className="w-2.5 h-2.5 rounded-full bg-[#FF9830]" />
           </div>
           <div className="flex items-center gap-2 text-xs sm:text-sm truncate">
-            <span className="text-[#8e95a2] hidden sm:inline">The Unspoken</span>
+            <span className="text-[#8e95a2] hidden sm:inline">Workspace</span>
             <span className="text-[#6e7681] hidden sm:inline">/</span>
-            <span className="font-medium text-white">Author Studio</span>
+            <span className="font-medium text-white">Console</span>
             <span className="text-[#6e7681]">/</span>
             <span className="text-[#FF9830] capitalize">{navTab}</span>
           </div>
@@ -239,8 +376,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         <div className="flex items-center gap-2.5 shrink-0">
           <span className="hidden md:inline font-mono text-xs text-[#8e95a2]">
-            {isSupabaseConfigured ? "Supabase" : "Local Archive"} &middot;{" "}
-            {session.email}
+            {isSupabaseConfigured ? "Cloud Sync" : "Local Archive"} &middot; /zxc
           </span>
           <button
             type="button"
@@ -248,15 +384,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#22252b] hover:bg-[#2c3235] border border-[#2c3235] text-white rounded-sm cursor-pointer whitespace-nowrap"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            3D Sanctuary
-          </button>
-          <button
-            type="button"
-            onClick={() => void onSignOut()}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-[#9fa7b3] hover:text-white border border-[#2c3235] rounded-sm cursor-pointer"
-            title="Sign out"
-          >
-            <LogOut className="w-3.5 h-3.5" />
+            Back to Site
           </button>
         </div>
       </header>
@@ -269,9 +397,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {(
               [
                 ["library", "Poems Library", BookOpen],
-                ["compose", "Upload Poem", Plus],
-                ["whispers", "Reader Whispers", MessageSquare],
-                ["backend", "Supabase Backend", Database],
+                ["compose", "Upload PDF / Poem", Plus],
+                ["analytics", "Analytics & Views", BarChart3],
+                ["whispers", "Whispers & Prompts", MessageSquare],
+                ["backend", "Supabase & Security", Database],
               ] as const
             ).map(([id, label, Icon]) => {
               const active = navTab === id;
@@ -309,14 +438,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         </aside>
 
-        {/* Mobile Top Sub-Nav */}
+        {/* Mobile Top Sub-Nav + Workspace */}
         <div className="flex-1 flex flex-col overflow-hidden">
           <div className="md:hidden flex border-b border-[#2c3235] bg-[#181b1f] overflow-x-auto">
             {(
               [
                 ["library", "Library"],
                 ["compose", "Upload"],
-                ["whispers", "Whispers"],
+                ["analytics", "Analytics"],
+                ["whispers", "Moderation"],
                 ["backend", "Backend"],
               ] as const
             ).map(([id, label]) => (
@@ -347,8 +477,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               {[
                 ["Published Poems", String(poems.length)],
-                ["Chapbook Volumes", String(volumesCount)],
-                ["Reader Whispers", String(whispers.length)],
+                ["PDF Manuscripts", String(poems.filter((p) => p.pdfUrl).length)],
+                ["Total Opens", String(totalViews)],
                 ["Total Resonances", String(totalResonances)],
               ].map(([label, val]) => (
                 <div
@@ -393,7 +523,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#3871dc] hover:bg-[#4980e8] text-white rounded-sm cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      Upload New Poem
+                      Upload PDF / Poem
                     </button>
                   </div>
                 </div>
@@ -404,11 +534,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <tr>
                         <th className="py-2.5 px-4 font-medium">No.</th>
                         <th className="py-2.5 px-4 font-medium">Title</th>
-                        <th className="py-2.5 px-4 font-medium">Volume</th>
-                        <th className="py-2.5 px-4 font-medium">Theme</th>
+                        <th className="py-2.5 px-4 font-medium">Format</th>
                         <th className="py-2.5 px-4 font-medium">3D Mood</th>
                         <th className="py-2.5 px-4 font-medium text-right">
-                          Stanzas
+                          Opens
                         </th>
                         <th className="py-2.5 px-4 font-medium text-right">
                           Actions
@@ -423,16 +552,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
                           <td className="py-3 px-4 font-medium text-white">
                             {p.title}
+                            {p.publishAt && Date.parse(p.publishAt) > Date.now() && (
+                              <span className="ml-2 px-1.5 py-0.5 text-[10px] bg-[#FF9830]/15 text-[#FF9830] rounded-sm">
+                                Scheduled
+                              </span>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-[#9fa7b3]">
-                            {p.volume}
+                            {p.pdfUrl ? "PDF + Voice Text" : `${p.stanzas.length} stanzas`}
                           </td>
-                          <td className="py-3 px-4">{p.theme}</td>
                           <td className="py-3 px-4 capitalize text-[#9fa7b3]">
                             {p.moodEffect}
                           </td>
                           <td className="py-3 px-4 text-right font-mono tabular-nums">
-                            {p.stanzas.length}
+                            {p.viewCount ?? 0}
                           </td>
                           <td className="py-3 px-4 text-right">
                             <div className="inline-flex items-center gap-2">
@@ -447,8 +580,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  void onDeletePoem(p.id);
-                                  showToast(`Removed "${p.title}"`);
+                                  void onDeletePoem(p.id).then((res) => {
+                                    showToast(
+                                      res.error
+                                        ? `Removed locally (Cloud: ${res.error})`
+                                        : `Removed "${p.title}"`
+                                    );
+                                  });
                                 }}
                                 className="p-1.5 text-[#9fa7b3] hover:text-[#ff8a96] border border-[#2c3235] rounded-sm cursor-pointer"
                                 title="Delete poem"
@@ -466,290 +604,584 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
 
             {navTab === "compose" && (
-              <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 sm:p-6">
-                <div className="flex items-center justify-between mb-5 pb-3 border-b border-[#2c3235]">
-                  <div>
-                    <h2 className="text-base font-semibold text-white">
-                      {poems.some((p) => p.id === editingPoem.id)
-                        ? `Editing "${editingPoem.title}"`
-                        : "Upload New Poem to 3D Sanctuary"}
-                    </h2>
-                    <p className="text-xs text-[#8e95a2] mt-0.5">
-                      Separate stanzas with a blank line. Changes appear immediately on 3D folios.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setNavTab("library")}
-                    className="px-3 py-1.5 text-xs border border-[#2c3235] text-[#9fa7b3] hover:text-white rounded-sm cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                </div>
-
-                <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        Poem Title *
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={editingPoem.title}
-                        onChange={(e) =>
-                          setEditingPoem({ ...editingPoem, title: e.target.value })
-                        }
-                        placeholder="e.g. Echoes in Amber"
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      />
-                    </div>
+              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+                {/* Editor Form */}
+                <section className="xl:col-span-7 bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 sm:p-6">
+                  <div className="flex items-center justify-between mb-5 pb-3 border-b border-[#2c3235]">
                     <div>
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        Roman Numeral
-                      </label>
-                      <input
-                        type="text"
-                        value={editingPoem.number}
-                        onChange={(e) =>
-                          setEditingPoem({ ...editingPoem, number: e.target.value })
-                        }
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      />
+                      <h2 className="text-base font-semibold text-white">
+                        {poems.some((p) => p.id === editingPoem.id)
+                          ? `Editing "${editingPoem.title}"`
+                          : "Upload PDF or Compose Poem"}
+                      </h2>
+                      <p className="text-xs text-[#8e95a2] mt-0.5">
+                        Upload a PDF to auto-extract Read-Aloud verses while displaying the original PDF manuscript in 3D.
+                      </p>
                     </div>
-                    <div>
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        Theme / Mood
-                      </label>
-                      <input
-                        type="text"
-                        value={editingPoem.theme}
-                        onChange={(e) =>
-                          setEditingPoem({ ...editingPoem, theme: e.target.value })
-                        }
-                        placeholder="Love & Grief"
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        Chapbook Volume
-                      </label>
-                      <input
-                        type="text"
-                        value={editingPoem.volume}
-                        onChange={(e) =>
-                          setEditingPoem({ ...editingPoem, volume: e.target.value })
-                        }
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        3D Sanctuary Mood
-                      </label>
-                      <select
-                        value={editingPoem.moodEffect}
-                        onChange={(e) =>
-                          setEditingPoem({
-                            ...editingPoem,
-                            moodEffect: e.target.value as MoodEffect,
-                          })
-                        }
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      >
-                        <option value="motes">Midnight Motes</option>
-                        <option value="rain">Rain Streaks</option>
-                        <option value="embers">Warm Embers</option>
-                        <option value="dawn">Golden Dawn</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        Read Time
-                      </label>
-                      <input
-                        type="text"
-                        value={editingPoem.time}
-                        onChange={(e) =>
-                          setEditingPoem({ ...editingPoem, time: e.target.value })
-                        }
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        Dedication Line
-                      </label>
-                      <input
-                        type="text"
-                        value={editingPoem.dedication}
-                        onChange={(e) =>
-                          setEditingPoem({
-                            ...editingPoem,
-                            dedication: e.target.value,
-                          })
-                        }
-                        placeholder="For the quiet hours before dawn"
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-[#9fa7b3] mb-1">
-                        Recitation Audio URL (optional)
-                      </label>
-                      <input
-                        type="url"
-                        value={editingPoem.audioUrl || ""}
-                        onChange={(e) =>
-                          setEditingPoem({
-                            ...editingPoem,
-                            audioUrl: e.target.value,
-                          })
-                        }
-                        placeholder="https://...mp3 (falls back to voice recitation)"
-                        className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-[#9fa7b3] mb-1">
-                      Excerpt (shown on 3D Folio left page)
-                    </label>
-                    <input
-                      type="text"
-                      value={editingPoem.excerpt}
-                      onChange={(e) =>
-                        setEditingPoem({ ...editingPoem, excerpt: e.target.value })
-                      }
-                      placeholder="Short evocative summary line..."
-                      className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-[#9fa7b3] mb-1">
-                      Poem Stanzas * (separate stanzas with an empty line)
-                    </label>
-                    <textarea
-                      required
-                      rows={9}
-                      value={stanzasText}
-                      onChange={(e) => setStanzasText(e.target.value)}
-                      placeholder={`Line one of first stanza,\nLine two of first stanza.\n\nLine one of second stanza,\nLine two of second stanza.`}
-                      className="w-full p-3 text-sm font-heading bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs text-[#9fa7b3] mb-1">
-                      Author&apos;s Margin Note (backstory / voice note)
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={editingPoem.marginNote}
-                      onChange={(e) =>
-                        setEditingPoem({
-                          ...editingPoem,
-                          marginNote: e.target.value,
-                        })
-                      }
-                      placeholder="Share when, where, or why this piece was written..."
-                      className="w-full p-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-end gap-3 pt-2">
                     <button
-                      type="submit"
-                      disabled={saving}
-                      className="px-5 py-2 text-xs font-medium bg-[#3871dc] hover:bg-[#4980e8] text-white rounded-sm cursor-pointer disabled:opacity-60"
+                      type="button"
+                      onClick={() => setNavTab("library")}
+                      className="px-3 py-1.5 text-xs border border-[#2c3235] text-[#9fa7b3] hover:text-white rounded-sm cursor-pointer"
                     >
-                      {saving ? "Publishing..." : "Publish to Sanctuary"}
+                      Cancel
                     </button>
                   </div>
-                </form>
+
+                  {/* Direct Media Dropzone Strip (PDF, Audio, Cover) */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5 p-3.5 bg-[#111217] border border-[#2c3235] rounded-sm">
+                    <label className="flex flex-col gap-1.5 p-2.5 border border-dashed border-[#3871dc]/60 hover:border-[#3871dc] rounded-sm cursor-pointer text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-white">
+                        <FileText className="w-3.5 h-3.5 text-[#3871dc]" />
+                        {uploadingKind === "pdf" ? "Extracting PDF..." : "Upload Poem PDF"}
+                      </span>
+                      <span className="text-[11px] text-[#8e95a2] truncate">
+                        {editingPoem.pdfUrl ? "PDF attached ✓" : "Auto-extracts verses"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="application/pdf,.pdf"
+                        onChange={(e) => void handlePdfUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5 p-2.5 border border-dashed border-[#2c3235] hover:border-[#FF9830] rounded-sm cursor-pointer text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-white">
+                        <Music className="w-3.5 h-3.5 text-[#FF9830]" />
+                        {uploadingKind === "audio" ? "Uploading Audio..." : "Upload Recitation Audio"}
+                      </span>
+                      <span className="text-[11px] text-[#8e95a2] truncate">
+                        {editingPoem.audioUrl ? "Audio attached ✓" : "MP3 / WAV / M4A"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="audio/*"
+                        onChange={(e) => void handleAudioUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5 p-2.5 border border-dashed border-[#2c3235] hover:border-[#73bf69] rounded-sm cursor-pointer text-xs">
+                      <span className="inline-flex items-center gap-1.5 font-medium text-white">
+                        <Image className="w-3.5 h-3.5 text-[#73bf69]" />
+                        {uploadingKind === "cover" ? "Uploading Cover..." : "Upload Cover Art"}
+                      </span>
+                      <span className="text-[11px] text-[#8e95a2] truncate">
+                        {editingPoem.coverImageUrl ? "Cover attached ✓" : "PNG / JPG / WebP"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleCoverUpload(e)}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+
+                  <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Poem Title * (only item shown before opening)
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={editingPoem.title}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              title: e.target.value,
+                            })
+                          }
+                          placeholder="e.g. Echoes in Amber"
+                          className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Roman Numeral
+                        </label>
+                        <input
+                          type="text"
+                          value={editingPoem.number}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              number: e.target.value,
+                            })
+                          }
+                          className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Theme / Mood
+                        </label>
+                        <input
+                          type="text"
+                          value={editingPoem.theme}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              theme: e.target.value,
+                            })
+                          }
+                          className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          3D Mood Particles
+                        </label>
+                        <select
+                          value={editingPoem.moodEffect}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              moodEffect: e.target.value as MoodEffect,
+                            })
+                          }
+                          className="w-full h-9 px-2.5 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                        >
+                          <option value="motes">Midnight Motes</option>
+                          <option value="rain">Rain Streaks</option>
+                          <option value="embers">Warm Embers</option>
+                          <option value="dawn">Golden Dawn</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Layout Preset
+                        </label>
+                        <select
+                          value={editingPoem.layoutStyle || "free-verse"}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              layoutStyle: e.target.value as PoemLayoutStyle,
+                            })
+                          }
+                          className="w-full h-9 px-2.5 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                        >
+                          <option value="free-verse">Free-Verse</option>
+                          <option value="centered">Centered Stanzas</option>
+                          <option value="staggered">Staggered Lines</option>
+                          <option value="prose">Prose Poem</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Read Time
+                        </label>
+                        <input
+                          type="text"
+                          value={editingPoem.time}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              time: e.target.value,
+                            })
+                          }
+                          className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1 inline-flex items-center gap-1">
+                          <Calendar className="w-3 h-3" />
+                          Midnight Release
+                        </label>
+                        <input
+                          type="datetime-local"
+                          value={
+                            editingPoem.publishAt
+                              ? editingPoem.publishAt.slice(0, 16)
+                              : ""
+                          }
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              publishAt: e.target.value
+                                ? new Date(e.target.value).toISOString()
+                                : "",
+                            })
+                          }
+                          className="w-full h-9 px-2 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Volume Name
+                        </label>
+                        <input
+                          type="text"
+                          value={editingPoem.volume}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              volume: e.target.value,
+                            })
+                          }
+                          className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-[#9fa7b3] mb-1">
+                          Dedication Line
+                        </label>
+                        <input
+                          type="text"
+                          value={editingPoem.dedication}
+                          onChange={(e) =>
+                            setEditingPoem({
+                              ...editingPoem,
+                              dedication: e.target.value,
+                            })
+                          }
+                          placeholder="For the quiet hours before dawn"
+                          className="w-full h-9 px-3 text-sm bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-[#9fa7b3] mb-1">
+                        Poem Text / Read-Aloud Script (auto-filled when PDF uploaded)
+                      </label>
+                      <textarea
+                        rows={7}
+                        value={stanzasText}
+                        onChange={(e) => setStanzasText(e.target.value)}
+                        placeholder={`Line one of first stanza,\nLine two of first stanza.\n\nLine one of second stanza...`}
+                        className="w-full p-3 text-sm font-heading bg-[#111217] border border-[#2c3235] rounded-sm text-white focus:outline-none focus:border-[#3871dc]"
+                      />
+                    </div>
+
+                    {/* Optional Bilingual Translation */}
+                    <details className="border border-[#2c3235] bg-[#111217] rounded-sm p-3">
+                      <summary className="text-xs font-medium text-[#9fa7b3] cursor-pointer">
+                        Optional Bilingual Translation
+                      </summary>
+                      <div className="mt-3 space-y-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <input
+                            type="text"
+                            value={editingPoem.translationLanguage || ""}
+                            onChange={(e) =>
+                              setEditingPoem({
+                                ...editingPoem,
+                                translationLanguage: e.target.value,
+                              })
+                            }
+                            placeholder="Language (e.g. French)"
+                            className="h-8 px-2.5 text-xs bg-[#181b1f] border border-[#2c3235] rounded-sm text-white"
+                          />
+                          <input
+                            type="text"
+                            value={editingPoem.translationTitle || ""}
+                            onChange={(e) =>
+                              setEditingPoem({
+                                ...editingPoem,
+                                translationTitle: e.target.value,
+                              })
+                            }
+                            placeholder="Translated title"
+                            className="h-8 px-2.5 text-xs bg-[#181b1f] border border-[#2c3235] rounded-sm text-white"
+                          />
+                        </div>
+                        <textarea
+                          rows={4}
+                          value={translationText}
+                          onChange={(e) => setTranslationText(e.target.value)}
+                          placeholder="Translated stanzas..."
+                          className="w-full p-2.5 text-xs bg-[#181b1f] border border-[#2c3235] rounded-sm text-white"
+                        />
+                      </div>
+                    </details>
+
+                    <div>
+                      <label className="block text-xs text-[#9fa7b3] mb-1">
+                        Author&apos;s Margin Note
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editingPoem.marginNote}
+                        onChange={(e) =>
+                          setEditingPoem({
+                            ...editingPoem,
+                            marginNote: e.target.value,
+                          })
+                        }
+                        placeholder="Backstory or reflection shown inside Margin Note tab..."
+                        className="w-full p-3 text-xs bg-[#111217] border border-[#2c3235] rounded-sm text-white"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-end gap-3 pt-2">
+                      <button
+                        type="submit"
+                        disabled={saving}
+                        className="px-5 py-2 text-xs font-medium bg-[#3871dc] hover:bg-[#4980e8] text-white rounded-sm cursor-pointer disabled:opacity-60"
+                      >
+                        {saving ? "Publishing..." : "Publish to Sanctuary"}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+
+                {/* Live Split-Screen Preview */}
+                <aside className="xl:col-span-5 space-y-4">
+                  <div className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 space-y-3">
+                    <div className="text-[11px] uppercase tracking-wider text-[#FF9830]">
+                      3D Folio Title Plaque Preview (What Readers See Before Clicking)
+                    </div>
+                    <div className="p-6 border border-[#DFA69E]/35 bg-[#0F0A0C] text-[#F3E1D3] text-center space-y-2">
+                      <div className="text-[10px] tracking-[0.25em] uppercase text-[#DFA69E]">
+                        {editingPoem.number || "I"} &middot; {editingPoem.theme}
+                      </div>
+                      <div className="font-heading text-2xl">
+                        {editingPoem.title || "Untitled Piece"}
+                      </div>
+                      <div className="text-[10px] uppercase tracking-widest text-[#CBB3AC]">
+                        {editingPoem.pdfUrl ? "Tap title to open PDF" : "Tap title to read"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 space-y-3">
+                    <div className="flex items-center justify-between text-[11px] uppercase tracking-wider text-[#8e95a2]">
+                      <span>Reader Drawer Preview</span>
+                      <span>{editingPoem.layoutStyle || "free-verse"}</span>
+                    </div>
+                    <div
+                      className={`p-5 border border-[#DFA69E]/25 bg-[#0F0A0C] text-[#F3E1D3] max-h-[380px] overflow-y-auto space-y-4 ${
+                        editingPoem.layoutStyle === "centered" ? "text-center" : ""
+                      }`}
+                    >
+                      <h3 className="font-heading text-2xl">
+                        {editingPoem.title || "Untitled Piece"}
+                      </h3>
+                      {editingPoem.dedication && (
+                        <p className="font-heading italic text-sm text-[#CBB3AC]">
+                          {editingPoem.dedication}
+                        </p>
+                      )}
+                      {editingPoem.pdfUrl && (
+                        <div className="p-3 border border-[#DFA69E]/25 text-xs text-[#DFA69E]">
+                          PDF Manuscript attached &mdash; Readers choose &ldquo;Read Yourself (PDF)&rdquo; or &ldquo;Read Aloud&rdquo;.
+                        </div>
+                      )}
+                      {previewStanzas.map((st, sIdx) => (
+                        <div key={sIdx} className="space-y-1 font-heading text-base">
+                          {st.map((ln, lIdx) => (
+                            <p
+                              key={lIdx}
+                              className={
+                                editingPoem.layoutStyle === "staggered" && lIdx % 2 === 1
+                                  ? "pl-5"
+                                  : ""
+                              }
+                            >
+                              {ln}
+                            </p>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </aside>
+              </div>
+            )}
+
+            {navTab === "analytics" && (
+              <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 space-y-5">
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Poem Engagement Telemetry
+                  </h2>
+                  <p className="text-xs text-[#8e95a2] mt-0.5">
+                    Opens and emotional resonances across all published pieces.
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  {poems.map((p) => {
+                    const r = resonances[p.id] ?? {
+                      stayed: 0,
+                      midnight: 0,
+                      needed: 0,
+                    };
+                    const totalRes = r.stayed + r.midnight + r.needed;
+                    const views = p.viewCount ?? 0;
+                    const viewWidth = Math.round((views / maxChartScore) * 100);
+                    const resWidth = Math.round((totalRes / maxChartScore) * 100);
+
+                    return (
+                      <div
+                        key={p.id}
+                        className="p-3 bg-[#111217] border border-[#2c3235] rounded-sm space-y-2"
+                      >
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-medium text-white">
+                            {p.number}. {p.title}
+                          </span>
+                          <span className="font-mono text-[#8e95a2]">
+                            {views} opens &middot; {totalRes} resonances
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="h-2 bg-[#181b1f] rounded-sm overflow-hidden">
+                            <div
+                              className="h-full bg-[#3871dc]"
+                              style={{ width: `${Math.max(2, viewWidth)}%` }}
+                            />
+                          </div>
+                          <div className="h-2 bg-[#181b1f] rounded-sm overflow-hidden">
+                            <div
+                              className="h-full bg-[#FF9830]"
+                              style={{ width: `${Math.max(2, resWidth)}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </section>
             )}
 
             {navTab === "whispers" && (
-              <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5">
-                <h2 className="text-sm font-semibold text-white mb-4">
-                  Reader Whispers Moderation
-                </h2>
-                {whispers.length === 0 ? (
-                  <p className="text-xs text-[#8e95a2]">
-                    No reader whispers have been submitted yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[#2c3235]">
-                    {whispers.map((w) => {
-                      const poemTitle =
-                        poems.find((p) => p.id === w.poemId)?.title ||
-                        `Poem #${w.poemId}`;
-                      return (
+              <div className="space-y-5">
+                <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5">
+                  <h2 className="text-sm font-semibold text-white mb-4">
+                    Reader Whispers Moderation
+                  </h2>
+                  {whispers.length === 0 ? (
+                    <p className="text-xs text-[#8e95a2]">
+                      No reader whispers have been submitted yet.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#2c3235]">
+                      {whispers.map((w) => {
+                        const poemTitle =
+                          poems.find((p) => p.id === w.poemId)?.title ||
+                          `Poem #${w.poemId}`;
+                        return (
+                          <div
+                            key={w.id}
+                            className="py-3 flex items-start justify-between gap-4"
+                          >
+                            <div>
+                              <div className="text-xs text-[#8e95a2]">
+                                <span className="text-[#FF9830] font-medium">
+                                  {w.authorName}
+                                </span>{" "}
+                                on <span className="text-white">{poemTitle}</span>{" "}
+                                &middot; {w.resonanceTag}
+                              </div>
+                              <p className="text-sm text-[#ccccdc] mt-1">
+                                “{w.message}”
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void onDeleteWhisper(w.id).then((res) => {
+                                  showToast(
+                                    res.error
+                                      ? `Deleted locally (${res.error})`
+                                      : "Whisper deleted"
+                                  );
+                                });
+                              }}
+                              className="p-1.5 text-[#9fa7b3] hover:text-[#ff8a96] border border-[#2c3235] rounded-sm cursor-pointer shrink-0"
+                              title="Delete whisper"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5">
+                  <h2 className="text-sm font-semibold text-white mb-4">
+                    “Words Left Unspoken” Prompt Wall
+                  </h2>
+                  {prompts.length === 0 ? (
+                    <p className="text-xs text-[#8e95a2]">
+                      No unspoken prompts submitted yet.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#2c3235]">
+                      {prompts.map((pr) => (
                         <div
-                          key={w.id}
+                          key={pr.id}
                           className="py-3 flex items-start justify-between gap-4"
                         >
                           <div>
-                            <div className="text-xs text-[#8e95a2]">
-                              <span className="text-[#FF9830] font-medium">
-                                {w.authorName}
-                              </span>{" "}
-                              on <span className="text-white">{poemTitle}</span>{" "}
-                              &middot; {w.resonanceTag}
+                            <div className="text-xs text-[#FF9830]">
+                              {pr.authorAlias}
                             </div>
                             <p className="text-sm text-[#ccccdc] mt-1">
-                              “{w.message}”
+                              “{pr.promptText}”
                             </p>
                           </div>
                           <button
                             type="button"
                             onClick={() => {
-                              void onDeleteWhisper(w.id);
-                              showToast("Whisper deleted");
+                              void onDeletePrompt(pr.id).then((res) => {
+                                showToast(
+                                  res.error
+                                    ? `Removed locally (${res.error})`
+                                    : "Prompt removed"
+                                );
+                              });
                             }}
                             className="p-1.5 text-[#9fa7b3] hover:text-[#ff8a96] border border-[#2c3235] rounded-sm cursor-pointer shrink-0"
-                            title="Delete whisper"
+                            title="Delete prompt"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              </div>
             )}
 
             {navTab === "backend" && (
-              <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 space-y-4">
-                <h2 className="text-sm font-semibold text-white">
-                  Supabase PostgreSQL Integration
-                </h2>
-                <p className="text-xs text-[#9fa7b3] leading-relaxed">
-                  Status:{" "}
-                  <strong className="text-white">
-                    {isSupabaseConfigured
-                      ? "Connected via VITE_SUPABASE_URL"
-                      : "Waiting for VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in environment"}
-                  </strong>
-                  . Run the SQL schema located in{" "}
-                  <code className="font-mono text-[#FF9830]">
-                    supabase/schema.sql
-                  </code>{" "}
-                  inside your Supabase SQL Editor, then click below to upload the
-                  starter collection.
-                </p>
-                <div className="flex flex-wrap gap-3">
+              <div className="space-y-5">
+                <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 space-y-4">
+                  <h2 className="text-sm font-semibold text-white">
+                    Supabase PostgreSQL &amp; Storage Integration
+                  </h2>
+                  <p className="text-xs text-[#9fa7b3] leading-relaxed">
+                    Status:{" "}
+                    <strong className="text-white">
+                      {isSupabaseConfigured
+                        ? "Connected via VITE_SUPABASE_URL"
+                        : "Waiting for VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY"}
+                    </strong>
+                    . Run the updated SQL inside{" "}
+                    <code className="font-mono text-[#FF9830]">
+                      supabase/schema.sql
+                    </code>{" "}
+                    in your Supabase SQL Editor to add PDF/translation columns, the{" "}
+                    <code className="font-mono text-[#FF9830]">prompts</code> table,
+                    and the{" "}
+                    <code className="font-mono text-[#FF9830]">poems-media</code>{" "}
+                    Storage bucket.
+                  </p>
                   <button
                     type="button"
                     disabled={!isSupabaseConfigured || seeding}
@@ -760,8 +1192,37 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ? "Syncing Poems..."
                       : "Push Current Anthology to Supabase"}
                   </button>
-                </div>
-              </section>
+                </section>
+
+                <section className="bg-[#181b1f] border border-[#2c3235] rounded-sm p-5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Shield className="w-4 h-4 text-[#FF9830]" />
+                      <h3 className="text-sm font-semibold text-white">
+                        Production Security Hardening SQL
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(PRODUCTION_HARDENING_SQL);
+                        setCopiedHardening(true);
+                        window.setTimeout(() => setCopiedHardening(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs bg-[#22252b] border border-[#2c3235] rounded-sm cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      {copiedHardening ? "Copied SQL" : "Copy Lockdown SQL"}
+                    </button>
+                  </div>
+                  <p className="text-xs text-[#9fa7b3]">
+                    Direct-link writes are enabled for anyone visiting <code className="text-white">/zxc</code>. When ready to lock writes down to authenticated accounts, replace <code className="text-white">YOUR_ADMIN_EMAIL</code> and run:
+                  </p>
+                  <pre className="p-3 bg-[#111217] border border-[#2c3235] text-[11px] font-mono text-[#ccccdc] overflow-x-auto">
+                    {PRODUCTION_HARDENING_SQL}
+                  </pre>
+                </section>
+              </div>
             )}
           </main>
         </div>

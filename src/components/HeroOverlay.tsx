@@ -7,13 +7,12 @@ interface HeroOverlayProps {
   progress: number;
   selectedPoem: PoemItem | null;
   hoveredPoem: { poem: PoemItem; x: number; y: number } | null;
-  hoveredArtifact: { id: StudyArtifact["id"]; x: number; y: number } | null;
+  hoveredArtifact: { id: StudyArtifact["id"] | "candle"; x: number; y: number } | null;
   reducedMotion: boolean;
   onExplorePoems: () => void;
   onOpenAnthology: () => void;
   onGoToAbout: () => void;
   onOpenLegal: (kind: "privacy" | "guidelines") => void;
-  onOpenAdmin: () => void;
 }
 
 export const HeroOverlay: React.FC<HeroOverlayProps> = ({
@@ -26,7 +25,6 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
   onOpenAnthology,
   onGoToAbout,
   onOpenLegal,
-  onOpenAdmin,
 }) => {
   const prologueOpacity = reducedMotion
     ? 0
@@ -98,8 +96,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
               Some feelings only make sense in words.
             </h1>
             <p className="font-sans text-sm sm:text-base leading-relaxed mb-7 text-[#CBB3AC] light:text-[#5D4F52]">
-              A collection of words left unsaid — about love, loneliness,
-              heartbreak, hope, and the things we struggle to explain.
+              A collection of words left unsaid — drag the open book page, or tap any title in the sanctuary to open its manuscript.
             </p>
             <div className="flex flex-wrap items-center gap-4">
               <button
@@ -107,7 +104,7 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
                 onClick={onExplorePoems}
                 className="inline-flex items-center justify-center bg-[#DFA69E] hover:bg-[#e8b9b1] text-[#0E090B] light:bg-[#9A5B58] light:hover:bg-[#824B48] light:text-[#FBF7F2] font-sans font-semibold text-xs sm:text-sm px-6 py-3 tracking-wider uppercase transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0"
               >
-                Explore the Poems
+                Explore the Titles
               </button>
               <button
                 type="button"
@@ -135,28 +132,28 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
           style={{ opacity: galleryOpacity }}
         >
           <span className="font-sans text-xs tracking-[0.22em] uppercase block mb-1 text-[#DFA69E] light:text-[#9A5B58]">
-            Anthologies &amp; Verses
+            Anthology Folios
           </span>
           <h2 className="font-heading text-3xl sm:text-4xl font-normal text-[#F3E1D3] light:text-[#1C1618]">
             The Poetry Sanctuary
           </h2>
           <p className="font-sans text-xs sm:text-sm mt-1.5 text-[#CBB3AC] light:text-[#5D4F52]">
-            Select any illuminated folio in 3D space to read its verses, or drag to orbit freely.
+            Tap any floating title in 3D space to glide in and open its manuscript to read yourself or listen aloud.
           </p>
         </div>
       )}
 
-      {/* Floating Hover Tooltip over 3D Poem Folio */}
+      {/* Floating Hover Tooltip over 3D Poem Folio (Title Only) */}
       {hoveredPoem && !selectedPoem && (
         <div
           className="fixed px-3.5 py-2 border shadow-lg transition-opacity duration-150 pointer-events-none bg-[#0F0A0C]/94 border-[#DFA69E]/30 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/30 light:text-[#1C1618]"
           style={{
-            left: `${Math.min(window.innerWidth - 220, Math.max(16, hoveredPoem.x - 90))}px`,
-            top: `${Math.max(76, hoveredPoem.y - 78)}px`,
+            left: `${Math.min(window.innerWidth - 240, Math.max(16, hoveredPoem.x - 100))}px`,
+            top: `${Math.max(76, hoveredPoem.y - 82)}px`,
           }}
         >
-          <div className="font-sans text-[11px] tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
-            {hoveredPoem.poem.number} &middot; {hoveredPoem.poem.theme}
+          <div className="font-sans text-[10px] tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
+            {hoveredPoem.poem.number} &middot; Tap title to open {hoveredPoem.poem.pdfUrl ? "PDF" : "poem"}
           </div>
           <div className="font-heading text-lg leading-tight">
             {hoveredPoem.poem.title}
@@ -169,15 +166,17 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
         <div
           className="fixed px-3.5 py-2 border shadow-lg transition-opacity duration-150 pointer-events-none bg-[#0F0A0C]/94 border-[#DFA69E]/30 text-[#F3E1D3] light:bg-[#FBF7F2]/96 light:border-[#8A5C5A]/30 light:text-[#1C1618]"
           style={{
-            left: `${Math.min(window.innerWidth - 220, Math.max(16, hoveredArtifact.x - 90))}px`,
-            top: `${Math.max(76, hoveredArtifact.y - 72)}px`,
+            left: `${Math.min(window.innerWidth - 230, Math.max(16, hoveredArtifact.x - 95))}px`,
+            top: `${Math.max(76, hoveredArtifact.y - 74)}px`,
           }}
         >
           <div className="font-sans text-[11px] tracking-wider uppercase text-[#DFA69E] light:text-[#9A5B58]">
-            Click to Inspect
+            {hoveredArtifact.id === "candle" ? "Click to adjust warmth" : "Click to Inspect"}
           </div>
           <div className="font-heading text-lg leading-tight">
-            {STUDY_ARTIFACTS[hoveredArtifact.id].title}
+            {hoveredArtifact.id === "candle"
+              ? "Study Candle"
+              : STUDY_ARTIFACTS[hoveredArtifact.id].title}
           </div>
         </div>
       )}
@@ -208,13 +207,6 @@ export const HeroOverlay: React.FC<HeroOverlayProps> = ({
             </p>
             <div className="mb-4 flex flex-wrap items-center gap-2">
               <PWAInstallButton />
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="px-3 py-1.5 text-xs font-sans tracking-wider uppercase border border-[#DFA69E]/35 text-[#DFA69E] hover:bg-[#DFA69E] hover:text-[#0E090B] light:border-[#9A5B58]/40 light:text-[#9A5B58] light:hover:bg-[#9A5B58] light:hover:text-[#FBF7F2] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                Author Studio
-              </button>
             </div>
             <div className="pt-4 border-t border-[#DFA69E]/20 light:border-[#8A5C5A]/20 flex flex-wrap items-center gap-5 text-xs font-sans tracking-wider uppercase">
               <button
